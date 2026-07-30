@@ -5,10 +5,11 @@ instructions when updating a stored procedure or table`).
 
 The text routes through the server-side scribe dedup — a repeated fact
 corroborates the existing memory instead of duplicating it — and lands as a
-provenance-verified user directive: team-scoped, active immediately, with
-supersede power over the stale fact it corrects.
+provenance-verified user directive: scoped to the project this workspace is
+linked to, active immediately, with supersede power over the stale fact it
+corrects. Unlinked workspaces fall back to team scope.
 
-Flags: `--project` binds to the current project instead of team scope,
+Flags: `--team` saves workspace-wide instead of on the project,
 `--skill` saves an agent procedure instead of a memory, `--title "<t>"`
 overrides the derived title, `--type <fact|preference|reference|correction>`
 sets the memory type. The command prints the resulting document id/version
