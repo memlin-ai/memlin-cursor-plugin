@@ -24,6 +24,16 @@ Claude Code plugin (`apps/cli-plugin`). It shares the host-agnostic engine in
   always-applied `rules/memlin.mdc` instructs the agent to call
   `memlin_resolve_task` itself, so context still reaches the model.
 - **`afterFileEdit`** — pushes an edited plan file back to Memlin.
+- **Full agent lifecycle telemetry** — session start/end, successful and failed
+  tool calls, shell and MCP execution, file reads/edits, compaction, responses,
+  and response-thinking timing.
+- **`subagentStart` / `subagentStop`** — correlated parent/subagent sessions,
+  including model, effort/context settings, parallel-worker state, duration,
+  message/tool counts, status, and modified paths.
+- Telemetry is durably queued, idempotently batched, and privacy-safe: Memlin
+  sends only a bounded subagent task label for "what is running" and does not
+  send parent prompts, responses, tool inputs/outputs, shell commands, or
+  chain-of-thought text through the activity stream.
 - **`stop`** — heartbeat plus the debounced session scribe / turn-level
   memory extraction, via the shared handler in `@memlin/plugin-core`.
 

@@ -7,6 +7,12 @@
         "timeout": 10
       }
     ],
+    "sessionEnd": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
+      }
+    ],
     "beforeSubmitPrompt": [
       {
         "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/before-submit-prompt.js\"",
@@ -19,16 +25,94 @@
         "timeout": 5
       }
     ],
+    "postToolUse": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/post-tool-use.js\"",
+        "timeout": 5
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
+      }
+    ],
+    "subagentStart": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
+      }
+    ],
+    "beforeShellExecution": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
+      }
+    ],
+    "afterShellExecution": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
+      }
+    ],
+    "beforeMCPExecution": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
+      }
+    ],
+    "afterMCPExecution": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
+      }
+    ],
+    "beforeReadFile": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
+      }
+    ],
     "afterFileEdit": [
       {
         "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/after-file-edit.js\"",
         "timeout": 10
       }
     ],
+    "preCompact": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
+      }
+    ],
     "stop": [
       {
         "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/stop.js\"",
         "timeout": 15
+      }
+    ],
+    "afterAgentResponse": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
+      }
+    ],
+    "afterAgentThought": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
+      }
+    ],
+    "workspaceOpen": [
+      {
+        "command": "node \"${CURSOR_PLUGIN_ROOT}/dist/hooks/activity.js\"",
+        "timeout": 5
       }
     ]
   }

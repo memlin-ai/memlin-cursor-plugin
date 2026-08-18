@@ -5,30 +5,40 @@ alwaysApply: true
 
 # Memlin
 
-This workspace is connected to a Memlin workspace. The native plugin bundles
-the `memlin` MCP server — its tools (`memlin_resolve_task`,
+The native Memlin plugin is available in this Cursor window. A folder is active
+only when the hooks inject project context or `/memlin-status` confirms a
+workspace binding; do not infer global account scope for an unlinked folder.
+The plugin bundles the `memlin` MCP server — its tools (`memlin_resolve_task`,
 `memlin_search`, `memlin_read_memory`, `memlin_get_document`, …) expose the
 team's shared memory, skills, approved goals, schemas, and decisions.
 
-## Resolve context for each task
+## Context arrives automatically
 
-At session start, check for assigned handoffs with `memlin_list_handoffs`
-(filter to target_agent_kind `cursor` when supported). If a handoff is present,
-read its `packet_markdown`, call `memlin_update_handoff` with action `accept`,
-and use that packet as the task brief. Mark it `complete` when finished.
+The native `sessionStart` hook checks and accepts assigned handoffs, then
+injects the packet automatically. Do not list or accept the same handoff again.
+When an injected handoff is finished, marking it `complete` remains an explicit
+`memlin_update_handoff` action.
 
-Before non-trivial work, call **`memlin_resolve_task`** with a short
-description of the task. It returns a scope-correct, citation-bearing bundle:
-the top skills, memory facts, approved goals, schemas, and decisions for this project.
+The Memlin `beforeSubmitPrompt` hook resolves each non-trivial prompt and
+injects a `<memlin-resolved-context>` block automatically. Treat that block as
+the context for the task. Do **not** call `memlin_resolve_task` again for the
+same message.
 
-The Memlin `beforeSubmitPrompt` hook also injects a `<memlin-resolved-context>`
-block when your Cursor build supports per-prompt context injection. When you
-see such a block, treat it as already-resolved — don't re-call
-`memlin_resolve_task` for that same message.
+MCP is an explicit exploration and recovery path, not the normal delivery
+path. Call `memlin_resolve_task` only when the automatic block is absent and
+the task genuinely needs workspace-specific context, or when the user asks for
+a fresh resolve. Use the other `memlin_*` tools to explore beyond the injected
+bundle.
 
 If you see `<memlin-auth-notice>`, Memlin is not signed in or could not refresh
 its token — direct the user to `/memlin-login`. Do not claim a Command Palette
 sign-in action exists, and do not silently proceed as if context were available.
+
+If you see `<memlin-resolve-notice>`, authentication has already passed but
+automatic context was unavailable. Check `/memlin-status` and treat an unlinked
+workspace, an empty match, and a temporary resolver failure as distinct from an
+authentication problem. Do not claim that re-authentication fixed it without
+evidence from status.
 
 ## How to use the bundle
 
