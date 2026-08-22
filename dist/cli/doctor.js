@@ -36,18 +36,18 @@ __export(companion_client_exports, {
   resetCompanionClientCache: () => resetCompanionClientCache
 });
 import http from "node:http";
-import os from "node:os";
-import path4 from "node:path";
+import os2 from "node:os";
+import path5 from "node:path";
 function companionSocketPath(env = process.env) {
   const override = env[COMPANION_SOCKET_ENV];
   if (override) return override;
   if (process.platform === "win32") {
-    return `\\\\.\\pipe\\memlin-companion-${os.userInfo().username}`;
+    return `\\\\.\\pipe\\memlin-companion-${os2.userInfo().username}`;
   }
-  return path4.join(os.homedir(), ".config", "memlin", "run", "companion.sock");
+  return path5.join(os2.homedir(), ".config", "memlin", "run", "companion.sock");
 }
 function companionRunDir() {
-  return path4.join(os.homedir(), ".config", "memlin", "run");
+  return path5.join(os2.homedir(), ".config", "memlin", "run");
 }
 function companionDisabled(env = process.env) {
   const off = env[NO_COMPANION_ENV];
@@ -184,6 +184,7 @@ var init_companion_client = __esm({
 import { promises as fs6 } from "node:fs";
 import path9 from "node:path";
 import os7 from "node:os";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // packages/plugin-core/src/project-resolver.ts
 import { execSync } from "node:child_process";
@@ -601,6 +602,73 @@ function detectGitRemotes(cwd) {
   return out;
 }
 
+// packages/plugin-core/src/host.ts
+import os from "node:os";
+import path4 from "node:path";
+var BaseHost = class {
+  constructor(kind, home) {
+    this.kind = kind;
+    this.home = home;
+  }
+  kind;
+  home;
+  homeDir() {
+    return this.home;
+  }
+  plansDir() {
+    return path4.join(this.home, "plans");
+  }
+};
+var ClaudeCodeHost = class extends BaseHost {
+  constructor() {
+    super("claude-code", path4.join(os.homedir(), ".claude"));
+  }
+};
+var CursorHost = class extends BaseHost {
+  constructor() {
+    super("cursor", path4.join(os.homedir(), ".config", "memlin"));
+  }
+};
+var CodexHost = class extends BaseHost {
+  constructor() {
+    super("codex", path4.join(os.homedir(), ".config", "memlin"));
+  }
+};
+var WindsurfHost = class extends BaseHost {
+  constructor() {
+    super("windsurf", path4.join(os.homedir(), ".config", "memlin"));
+  }
+};
+var AntigravityHost = class extends BaseHost {
+  constructor() {
+    super("antigravity", path4.join(os.homedir(), ".config", "memlin"));
+  }
+};
+var VSCodeHost = class extends BaseHost {
+  constructor() {
+    super("vscode", path4.join(os.homedir(), ".config", "memlin"));
+  }
+};
+var CompanionHost = class extends BaseHost {
+  constructor() {
+    super("companion", path4.join(os.homedir(), ".config", "memlin"));
+  }
+};
+var HOSTS = {
+  "claude-code": () => new ClaudeCodeHost(),
+  cursor: () => new CursorHost(),
+  codex: () => new CodexHost(),
+  windsurf: () => new WindsurfHost(),
+  antigravity: () => new AntigravityHost(),
+  vscode: () => new VSCodeHost(),
+  companion: () => new CompanionHost()
+};
+function resolveHost() {
+  const envHost = "cursor";
+  const make = HOSTS[envHost];
+  return (make ?? HOSTS["claude-code"])();
+}
+
 // packages/plugin-core/src/cli/cli-runner.ts
 var WATCHDOG_MS = 2e3;
 var CliExit = class extends Error {
@@ -648,8 +716,8 @@ import { randomUUID as randomUUID3 } from "node:crypto";
 
 // packages/plugin-core/src/auth.ts
 import { promises as fs3 } from "node:fs";
-import path5 from "node:path";
-import os2 from "node:os";
+import path6 from "node:path";
+import os3 from "node:os";
 import { randomUUID as randomUUID2 } from "node:crypto";
 var MEMLIN_PROD_AUTH0_DOMAIN = "memlin.us.auth0.com";
 var MEMLIN_PROD_AUTH0_CLIENT_ID = "fyYMQ4Cxc6Nu5juVwL8Ihqq4fgAFecG9";
@@ -657,7 +725,7 @@ var AUTH0_DOMAIN = process.env.MEMLIN_AUTH0_DOMAIN || MEMLIN_PROD_AUTH0_DOMAIN;
 var AUTH0_CLIENT_ID = process.env.MEMLIN_AUTH0_CLIENT_ID || MEMLIN_PROD_AUTH0_CLIENT_ID;
 var AUTH0_AUDIENCE = process.env.MEMLIN_AUTH0_AUDIENCE ?? "https://api.memlin.ai";
 function persistedTokenFilePath() {
-  return process.env.MEMLIN_TOKEN_FILE || path5.join(os2.homedir(), ".config", "memlin", "token.json");
+  return process.env.MEMLIN_TOKEN_FILE || path6.join(os3.homedir(), ".config", "memlin", "token.json");
 }
 var AUTH_FILE_LOCK_TIMEOUT_MS = 15e3;
 var AUTH_FILE_LOCK_STALE_MS = 2 * 6e4;
@@ -668,7 +736,7 @@ function authFileLockPath() {
 async function acquireAuthFileLock() {
   const file = authFileLockPath();
   const owner = `${process.pid}:${randomUUID2()}`;
-  await fs3.mkdir(path5.dirname(file), { recursive: true });
+  await fs3.mkdir(path6.dirname(file), { recursive: true });
   const deadline = Date.now() + AUTH_FILE_LOCK_TIMEOUT_MS;
   while (true) {
     try {
@@ -730,10 +798,10 @@ async function readPersistedToken() {
 }
 async function writePersistedToken(t) {
   const file = persistedTokenFilePath();
-  await fs3.mkdir(path5.dirname(file), { recursive: true });
-  const tmp = path5.join(
-    path5.dirname(file),
-    `${path5.basename(file)}.tmp-${process.pid}-${randomUUID2()}`
+  await fs3.mkdir(path6.dirname(file), { recursive: true });
+  const tmp = path6.join(
+    path6.dirname(file),
+    `${path6.basename(file)}.tmp-${process.pid}-${randomUUID2()}`
   );
   await fs3.writeFile(tmp, JSON.stringify(t, null, 2), { mode: 384 });
   await fs3.chmod(tmp, 384).catch(() => {
@@ -838,75 +906,6 @@ import { readFileSync } from "node:fs";
 import os4 from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-
-// packages/plugin-core/src/host.ts
-import os3 from "node:os";
-import path6 from "node:path";
-var BaseHost = class {
-  constructor(kind, home) {
-    this.kind = kind;
-    this.home = home;
-  }
-  kind;
-  home;
-  homeDir() {
-    return this.home;
-  }
-  plansDir() {
-    return path6.join(this.home, "plans");
-  }
-};
-var ClaudeCodeHost = class extends BaseHost {
-  constructor() {
-    super("claude-code", path6.join(os3.homedir(), ".claude"));
-  }
-};
-var CursorHost = class extends BaseHost {
-  constructor() {
-    super("cursor", path6.join(os3.homedir(), ".config", "memlin"));
-  }
-};
-var CodexHost = class extends BaseHost {
-  constructor() {
-    super("codex", path6.join(os3.homedir(), ".config", "memlin"));
-  }
-};
-var WindsurfHost = class extends BaseHost {
-  constructor() {
-    super("windsurf", path6.join(os3.homedir(), ".config", "memlin"));
-  }
-};
-var AntigravityHost = class extends BaseHost {
-  constructor() {
-    super("antigravity", path6.join(os3.homedir(), ".config", "memlin"));
-  }
-};
-var VSCodeHost = class extends BaseHost {
-  constructor() {
-    super("vscode", path6.join(os3.homedir(), ".config", "memlin"));
-  }
-};
-var CompanionHost = class extends BaseHost {
-  constructor() {
-    super("companion", path6.join(os3.homedir(), ".config", "memlin"));
-  }
-};
-var HOSTS = {
-  "claude-code": () => new ClaudeCodeHost(),
-  cursor: () => new CursorHost(),
-  codex: () => new CodexHost(),
-  windsurf: () => new WindsurfHost(),
-  antigravity: () => new AntigravityHost(),
-  vscode: () => new VSCodeHost(),
-  companion: () => new CompanionHost()
-};
-function resolveHost() {
-  const envHost = "cursor";
-  const make = HOSTS[envHost];
-  return (make ?? HOSTS["claude-code"])();
-}
-
-// packages/plugin-core/src/memlin-api-client.ts
 var DEFAULT_API_URL = "https://memlin.ai/api/v1";
 function agentDevice() {
   return process.env.MEMLIN_AGENT_DEVICE || os4.hostname() || "unknown";
@@ -914,7 +913,7 @@ function agentDevice() {
 var cachedAgentVersion = null;
 function agentVersion() {
   if (cachedAgentVersion) return cachedAgentVersion;
-  cachedAgentVersion = "0.3.13";
+  cachedAgentVersion = "0.3.16";
   return cachedAgentVersion;
 }
 function agentCapabilities() {
@@ -1860,7 +1859,73 @@ function inspectUserScopePlugin(settings) {
 var NET_TIMEOUT_MS = 5e3;
 var CONFIG_DIR2 = path9.join(os7.homedir(), ".config", "memlin");
 var CONFIG_FILE = path9.join(CONFIG_DIR2, "config.json");
-var CLAUDE_DIR = path9.join(os7.homedir(), ".claude");
+function cursorPluginRoot() {
+  const explicit = process.env.CURSOR_PLUGIN_ROOT ?? process.env.MEMLIN_CURSOR_PLUGIN_ROOT;
+  if (explicit) return path9.resolve(explicit);
+  return path9.resolve(path9.dirname(fileURLToPath2(import.meta.url)), "..", "..");
+}
+async function readJsonFile(file) {
+  return JSON.parse(await fs6.readFile(file, "utf8"));
+}
+async function checkCursorPackage(root) {
+  const manifestFile = path9.join(root, ".cursor-plugin", "plugin.json");
+  const manifest = await readJsonFile(manifestFile);
+  if (manifest.name !== "memlin" || !manifest.version) {
+    return { status: "fail", detail: `invalid Cursor manifest: ${manifestFile}` };
+  }
+  const required = [
+    path9.join(root, "commands", "memlin-doctor.md"),
+    path9.join(root, "dist", "cli", "doctor.js")
+  ];
+  await Promise.all(required.map((file) => fs6.access(file)));
+  return { status: "pass", detail: `Memlin ${manifest.version} (${root})` };
+}
+async function checkCursorHooks(root) {
+  const manifestFile = path9.join(root, "hooks", "hooks.json");
+  const manifest = await readJsonFile(manifestFile);
+  if (manifest.version !== 1 || !manifest.hooks) {
+    return { status: "fail", detail: `invalid Cursor hooks manifest: ${manifestFile}` };
+  }
+  const requiredEvents = ["sessionStart", "beforeSubmitPrompt", "preToolUse", "stop"];
+  const missingEvents = requiredEvents.filter((event) => !manifest.hooks?.[event]?.length);
+  if (missingEvents.length > 0) {
+    return { status: "fail", detail: `missing Cursor hooks: ${missingEvents.join(", ")}` };
+  }
+  const hookFiles = /* @__PURE__ */ new Set();
+  for (const entries of Object.values(manifest.hooks)) {
+    for (const entry of entries) {
+      const match = entry.command?.match(
+        /^node "\$\{CURSOR_PLUGIN_ROOT\}\/dist\/hooks\/([a-z0-9-]+\.js)"$/
+      );
+      if (!match?.[1]) {
+        return {
+          status: "fail",
+          detail: `non-native Cursor hook command: ${entry.command ?? "(missing)"}`
+        };
+      }
+      hookFiles.add(match[1]);
+    }
+  }
+  await Promise.all(
+    [...hookFiles].map((file) => fs6.access(path9.join(root, "dist", "hooks", file)))
+  );
+  return {
+    status: "pass",
+    detail: `${Object.keys(manifest.hooks).length} native events, ${hookFiles.size} verified runtimes`
+  };
+}
+async function checkCursorMcp(root) {
+  const [mcp, plugin] = await Promise.all([
+    readJsonFile(path9.join(root, "mcp.json")),
+    readJsonFile(path9.join(root, ".cursor-plugin", "plugin.json"))
+  ]);
+  const server = mcp.mcpServers?.memlin;
+  if (server?.command !== "node" || server.args?.length !== 1 || server.args[0] !== "${CURSOR_PLUGIN_ROOT}/dist/mcp-server.js" || server.env?.MEMLIN_HOST !== "cursor" || server.env?.MEMLIN_AGENT_VERSION !== plugin.version) {
+    return { status: "fail", detail: "Cursor MCP manifest does not match the installed plugin" };
+  }
+  await fs6.access(path9.join(root, "dist", "mcp-server.js"));
+  return { status: "pass", detail: `native server bundled for Memlin ${plugin.version}` };
+}
 async function probeUrl(url) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), NET_TIMEOUT_MS);
@@ -1930,6 +1995,7 @@ async function main() {
   console.log("\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500");
   const config = await readConfig();
   const token = await readPersistedToken();
+  const host = resolveHost();
   const results = [];
   results.push({
     name: "Config file",
@@ -1993,19 +2059,28 @@ async function main() {
       return evaluateWritable(CONFIG_DIR2, result);
     })
   );
-  results.push(
-    await runCheck(`Writable: ${CLAUDE_DIR}`, async () => {
-      const result = await probeWritable(CLAUDE_DIR);
-      return evaluateWritable(CLAUDE_DIR, result);
-    })
-  );
-  results.push(
-    await runCheck("Claude Code plugin (user scope)", async () => {
-      const paths = defaultUserSettingsPaths();
-      const settings = await readClaudeUserSettings(paths);
-      return evaluatePluginPresence(inspectUserScopePlugin(settings), paths.settingsFile);
-    })
-  );
+  if (host.homeDir() !== CONFIG_DIR2) {
+    results.push(
+      await runCheck(`Writable: ${host.homeDir()}`, async () => {
+        const result = await probeWritable(host.homeDir());
+        return evaluateWritable(host.homeDir(), result);
+      })
+    );
+  }
+  if (host.kind === "claude-code") {
+    results.push(
+      await runCheck("Claude Code plugin (user scope)", async () => {
+        const paths = defaultUserSettingsPaths();
+        const settings = await readClaudeUserSettings(paths);
+        return evaluatePluginPresence(inspectUserScopePlugin(settings), paths.settingsFile);
+      })
+    );
+  } else if (host.kind === "cursor") {
+    const root = cursorPluginRoot();
+    results.push(await runCheck("Cursor plugin package", () => checkCursorPackage(root)));
+    results.push(await runCheck("Cursor native hooks", () => checkCursorHooks(root)));
+    results.push(await runCheck("Cursor native MCP", () => checkCursorMcp(root)));
+  }
   results.push(
     await runCheck("Companion app", async () => {
       const status = await companionStatus();

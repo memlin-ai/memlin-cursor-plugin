@@ -3,10 +3,8 @@ terminal. It records the git remote + local-path binding so every future
 session auto-binds to the project.
 
 This is CLI-only. If `memlin` is unavailable, explain that a native Marketplace
-install does not create a launcher. On macOS/Linux, use the signed
-`curl -fsSL https://memlin.ai/install-cursor.sh | bash` bootstrap after removing
-any Marketplace copy. On Windows,
-after Companion installs the local plugin, run
+install does not create a launcher. Use Memlin Companion for the normal Cursor
+install and ownership handoff. On Windows, after Companion installs the local plugin, run
 `node "$HOME\.cursor\plugins\local\memlin\dist\cli\main.js" add-project`.
 
 You usually don't need this at a multi-repo workspace root. If you open your

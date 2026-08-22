@@ -582,7 +582,7 @@ function agentDevice() {
 var cachedAgentVersion = null;
 function agentVersion() {
   if (cachedAgentVersion) return cachedAgentVersion;
-  cachedAgentVersion = "0.3.13";
+  cachedAgentVersion = "0.3.16";
   return cachedAgentVersion;
 }
 function agentCapabilities() {
@@ -1615,15 +1615,10 @@ async function classifyAuthAfterResolveFailure(timeoutMs = 1500) {
 }
 function formatAuthNotice(status) {
   if (status.signedIn) return "";
-  const action = "Run `/memlin-login` for the signed bootstrap instructions (or `memlin login` when the launcher is already available). Native Cursor plugins do not add a Command Palette sign-in action.";
+  const action = "Open Memlin Companion and sign in, then open Companion \u2192 Integrations \u2192 Cursor and choose the safe action it offers. The native Cursor plugin shares Companion's credential; do not edit plugin or MCP files manually. If ownership is unresolved, Companion offers no action and preserves the existing files.";
   if (status.needsReLogin) {
     const reason = status.identityProblem === "identity_mismatch" ? "Memlin saved account and token belong to different sign-in identities." : "Memlin session expired and could not be refreshed automatically.";
-    return [
-      "<memlin-auth-notice>",
-      reason,
-      action,
-      "</memlin-auth-notice>"
-    ].join("\n");
+    return ["<memlin-auth-notice>", reason, action, "</memlin-auth-notice>"].join("\n");
   }
   if (status.identityProblem === "missing_config") {
     return [

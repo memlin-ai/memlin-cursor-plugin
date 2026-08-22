@@ -1,18 +1,13 @@
 Sign in is an interactive browser device flow and cannot be completed by the
-agent. Use Memlin Companion for the normal install and sign-in flow:
+agent. Memlin Companion owns the Cursor sign-in and integration lifecycle:
 
-1. Open **Companion → Integrations → Cursor**.
-2. Choose **Install**.
-3. Turn on **Install updates automatically** if desired.
+1. Open Memlin Companion and sign in.
+2. Open **Companion → Integrations → Cursor**.
+3. Choose the safe action Companion offers: **Install**, **Check now** or **Update**, **Migrate**, or **Remove Memlin**.
+4. Use **Companion → Projects → Link workspace** when this workspace does not match automatically.
+5. Restart Cursor when Companion prompts for activation.
 
-On macOS/Linux, the signed repair fallback is:
-
-`curl -fsSL https://memlin.ai/install-cursor.sh | bash`
-
-If Companion detects a legacy Cursor copy, remove it under Cursor Customize
-before installing with Companion; the installer refuses duplicate plugin
-ownership. On Windows, use Memlin Companion's sign-in. If Companion has
-installed the local plugin, the direct fallback is
-`node "$HOME\.cursor\plugins\local\memlin\dist\cli\main.js" login`. If
-`memlin` is already available, run `memlin login` instead. Rotating tokens are
-stored at `~/.config/memlin/token.json`; re-run login to switch users.
+The native plugin shares Companion's rotating credential. If Companion reports
+that Cursor ownership is unresolved, it offers no action and leaves the existing
+files unchanged. Companion will not guess from cache files, create a duplicate
+owner, or ask you to move or delete Cursor plugin files manually.
