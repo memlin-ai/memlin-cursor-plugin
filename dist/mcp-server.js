@@ -69053,7 +69053,7 @@ function agentDevice() {
 var cachedAgentVersion = null;
 function agentVersion() {
   if (cachedAgentVersion) return cachedAgentVersion;
-  cachedAgentVersion = "0.3.16";
+  cachedAgentVersion = "0.3.18";
   return cachedAgentVersion;
 }
 function agentCapabilities() {
@@ -70931,7 +70931,7 @@ function readNearestPackageVersion() {
 var cachedAgentVersion2;
 function agentVersion2() {
   if (cachedAgentVersion2 !== void 0) return cachedAgentVersion2;
-  const env = "0.3.16"?.trim();
+  const env = "0.3.18"?.trim();
   cachedAgentVersion2 = env || readNearestPackageVersion();
   return cachedAgentVersion2;
 }
@@ -71127,6 +71127,7 @@ function fmtDuration(absMs) {
 }
 async function buildStatus(requestCfg, configError = null) {
   const now = Date.now();
+  const version4 = agentVersion2();
   const lines = ["memlin status", "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500"];
   const token = await readPersistedToken().catch(() => null);
   const persistedConfig = await readConfig().catch(() => null);
@@ -71203,6 +71204,7 @@ async function buildStatus(requestCfg, configError = null) {
   if (gitRemote) lines.push(`  git remote:  ${gitRemote}`);
   lines.push("", "Routing");
   lines.push(`  host:        ${agentKind()}`);
+  lines.push(`  version:     ${version4 ?? "(unknown)"}`);
   lines.push(`  api:         ${apiUrl}`);
   lines.push("  mcp:         local stdio (node ./dist/mcp-server.js)");
   if (configError) {
@@ -71267,6 +71269,7 @@ async function buildStatus(requestCfg, configError = null) {
     },
     routing: {
       host: agentKind(),
+      agent_version: version4,
       api_url: apiUrl,
       mcp_transport: "local stdio (node ./dist/mcp-server.js)",
       config_error: configError ? configError instanceof Error ? configError.message : String(configError) : null

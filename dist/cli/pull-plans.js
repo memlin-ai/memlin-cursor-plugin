@@ -555,7 +555,7 @@ function agentDevice() {
 var cachedAgentVersion = null;
 function agentVersion() {
   if (cachedAgentVersion) return cachedAgentVersion;
-  cachedAgentVersion = "0.3.16";
+  cachedAgentVersion = "0.3.18";
   return cachedAgentVersion;
 }
 function agentCapabilities() {
