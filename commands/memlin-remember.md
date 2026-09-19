@@ -14,3 +14,7 @@ Flags: `--team` saves workspace-wide instead of on the project,
 overrides the derived title, `--type <fact|preference|reference|correction>`
 sets the memory type. The command prints the resulting document id/version
 and whether dedup merged it into an existing doc.
+
+Not part of Memlin Light: on a Light account `memlin remember` prints that and
+saves nothing. Relay that message and point the user to "Add a note" in
+Memlin Light instead of retrying.

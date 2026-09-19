@@ -1,6 +1,6 @@
 {
   "name": "memlin",
-  "version": "0.3.19",
+  "version": "0.3.29",
   "description": "Shared project context, memory, decisions, approved goals, and guardrails for Cursor.",
   "author": {
     "name": "Memlin",
@@ -9,7 +9,13 @@
   "homepage": "https://memlin.ai",
   "repository": "https://github.com/memlin-ai/memlin-cursor-plugin",
   "license": "UNLICENSED",
-  "keywords": ["memory", "context", "mcp", "hooks", "projects"],
+  "keywords": [
+    "memory",
+    "context",
+    "mcp",
+    "hooks",
+    "projects"
+  ],
   "commands": "./commands/",
   "rules": "./rules/",
   "hooks": "./hooks/hooks.json",

@@ -5,7 +5,8 @@
       "args": ["${CURSOR_PLUGIN_ROOT}/dist/mcp-server.js"],
       "env": {
         "MEMLIN_HOST": "cursor",
-        "MEMLIN_AGENT_VERSION": "0.3.19"
+        "CURSOR_WORKSPACE_ROOT": "${workspaceFolder}",
+        "MEMLIN_AGENT_VERSION": "0.3.29"
       }
     }
   }
