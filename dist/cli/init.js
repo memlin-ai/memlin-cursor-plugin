@@ -3478,7 +3478,7 @@ var require_parse = __commonJS({
 var require_gray_matter = __commonJS({
   "node_modules/.pnpm/gray-matter@4.0.3/node_modules/gray-matter/index.js"(exports2, module2) {
     "use strict";
-    var fs8 = __require("fs");
+    var fs9 = __require("fs");
     var sections = require_section_matter();
     var defaults = require_defaults();
     var stringify = require_stringify();
@@ -3562,7 +3562,7 @@ var require_gray_matter = __commonJS({
       return stringify(file2, data, options2);
     };
     matter3.read = function(filepath, options2) {
-      const str2 = fs8.readFileSync(filepath, "utf8");
+      const str2 = fs9.readFileSync(filepath, "utf8");
       const file2 = matter3(str2, options2);
       file2.path = filepath;
       return file2;
@@ -3592,8 +3592,9 @@ var require_gray_matter = __commonJS({
 
 // packages/plugin-core/src/workspace-binding.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { constants, promises as fs4 } from "node:fs";
-import path5 from "node:path";
+import { constants, promises as fs5 } from "node:fs";
+import os6 from "node:os";
+import path6 from "node:path";
 var GIT_POINTER_MAX_BYTES;
 var init_workspace_binding = __esm({
   "packages/plugin-core/src/workspace-binding.ts"() {
@@ -3608,9 +3609,9 @@ var init_workspace_binding = __esm({
 import readline from "node:readline/promises";
 
 // packages/plugin-core/src/client.ts
-import { promises as fs5 } from "node:fs";
-import path6 from "node:path";
-import os5 from "node:os";
+import { promises as fs6 } from "node:fs";
+import path7 from "node:path";
+import os7 from "node:os";
 import { randomUUID as randomUUID3 } from "node:crypto";
 
 // packages/plugin-core/src/auth.ts
@@ -4214,8 +4215,8 @@ function getErrorMap() {
 
 // node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path9, errorMaps, issueData } = params;
-  const fullPath = [...path9, ...issueData.path || []];
+  const { data, path: path10, errorMaps, issueData } = params;
+  const fullPath = [...path10, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -4331,11 +4332,11 @@ var errorUtil;
 
 // node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path9, key) {
+  constructor(parent, value, path10, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path9;
+    this._path = path10;
     this._key = key;
   }
   get path() {
@@ -7795,6 +7796,8 @@ var DOCUMENT_KINDS = [
   // (CORPUS_KINDS), and the default export all use explicit kind allow-lists
   // that exclude 'file'. A file enters the core only via an explicit
   // "Promote to Memory" (which writes a separate kind='memory' doc).
+  // Role-marked living docs have one explicit delivery path: a checked feature
+  // pointer/direct read or opt-in CLI copy, never semantic retrieval.
   "file",
   // A personal-first checklist / list (the people-processed "To-dos" tier). Its
   // body is a GFM task list. Like 'file', it's ISOLATED from the resolver/
@@ -7815,6 +7818,17 @@ var DOCUMENT_KINDS = [
 ];
 var DOCUMENT_SCOPES = ["personal", "project", "team"];
 var DOCUMENT_STATUSES = ["draft", "in_review", "approved", "archived"];
+var FEATURE_LABELS = {
+  code: { singular: "Feature", plural: "Features" },
+  general: { singular: "Workstream", plural: "Workstreams" },
+  highlight: { singular: "Highlight", plural: "Highlights" }
+};
+function featureLabel(projectKind, nounOverride) {
+  if (nounOverride === "highlight") return FEATURE_LABELS.highlight;
+  if (nounOverride === "feature") return FEATURE_LABELS.code;
+  if (nounOverride === "workstream") return FEATURE_LABELS.general;
+  return projectKind === "general" ? FEATURE_LABELS.general : FEATURE_LABELS.code;
+}
 var MEMORY_TYPES = [
   "correction",
   "preference",
@@ -8358,6 +8372,21 @@ var MODEL_PRICES = {
   // $3/$15 on the strength of the old launch announcement — that over-bills
   // every Sonnet 5 turn by 50%.
   "claude-sonnet-5": { inputUsdPerMTok: 2, outputUsdPerMTok: 10 },
+  // Opus 5.5 shipped after the 5 pair and is the current default Anthropic
+  // recommends "for most workloads" — which makes it a current Claude Code
+  // default too, and therefore a model that arrives in ingested telemetry
+  // whether or not this app ever requests it. Absent until 2026-09-22, it was
+  // the THIRD time an Opus tier priced as $0: Opus at all (fixed 2026-07-23),
+  // Opus 5 (2026-09-02), and this. The pattern is not "we forgot" — it is that
+  // a new tier is invisible here until someone checks the sheet against the
+  // pricing page, so re-verify on every model launch.
+  //
+  // It is also CHEAPER than the tier it replaces ($4/$20 against Opus 5's
+  // $5/$25) and reads cache at 0.05x rather than the standard 0.1x — the
+  // second entry in this sheet to need the override, and the reason the
+  // override is a field rather than a special case for the 5.1 pair.
+  // Verified 2026-09-22 against https://platform.claude.com/docs/en/about-claude/pricing.
+  "claude-opus-5-5": { inputUsdPerMTok: 4, outputUsdPerMTok: 20, cacheReadMultiplier: 0.05 },
   // Opus 5 was absent until 2026-09-02. The app never requests it, but
   // aggregateTurnTiming prices provider-reported models from ingested Claude
   // Code telemetry, where it is a current default — so every Opus 5 turn was
@@ -8405,26 +8434,38 @@ var SONNET_BLENDED_USD_PER_MTOK = SONNET_INPUT_USD_PER_MTOK + OUTPUT_MULTIPLIER 
 var SAVINGS_USD_PER_TOKEN = estCostUsd(1);
 
 // packages/shared/dist/feature-discovery.js
-var FEATURE_DISCOVERY_SYSTEM = [
-  "You are Memlin's feature mapper. You read the inventory of a software project \u2014",
-  "its components (subsystems), recent pull requests, and plans \u2014 and group them",
-  "into a short list of FEATURES: the real units of work a team organizes around",
-  '(e.g. "Authentication & sessions", "Billing & credits", "Capture pipeline").',
-  "",
-  "Rules:",
-  "- Propose between 4 and 15 features. Fewer is better than padding with noise.",
-  "- A feature is a cohesive capability or workstream, NOT a single file, a layer",
-  '  ("frontend"), or a restatement of the whole project.',
-  "- Each feature's members must be drawn ONLY from the provided item ids. Never",
-  "  invent ids. Omit items that do not clearly belong to any feature.",
-  "- Do NOT duplicate or restate the existing features listed; only propose what is",
-  "  genuinely missing.",
-  "- Name features the way the team would say them out loud: short, exact nouns.",
-  "",
-  "Return ONLY a JSON object of the form:",
-  '{ "features": [ { "name": string, "summary": string, "members": string[] } ] }',
-  "where each members entry is an id from the inventory. No prose outside the JSON."
-].join("\n");
+function featureDiscoverySystem({
+  projectKind = "code",
+  noun
+} = {}) {
+  const label = featureLabel(projectKind, noun);
+  const inventory = projectKind === "general" ? [
+    "You read a project\u2019s shared thoughts, topics, decisions, goals and plans.",
+    `Group them into ${label.plural.toUpperCase()}: cohesive areas of work the team organizes around.`,
+    "Examples include customer research, event planning, hiring and quarterly priorities."
+  ] : [
+    "You read the inventory of a software project: components, recent pull requests, decisions, goals and plans.",
+    `Group them into ${label.plural.toUpperCase()}: cohesive capabilities the team organizes around.`,
+    "Examples include authentication, billing and capture."
+  ];
+  return [
+    `You are Memlin\u2019s ${label.singular.toLowerCase()} mapper.`,
+    ...inventory,
+    "",
+    "Rules:",
+    `- Propose between 4 and 15 ${label.plural.toLowerCase()}. Fewer is better than padding with noise.`,
+    "- Each group is a cohesive area of work, not one item or a restatement of the whole project.",
+    "- Members must be drawn ONLY from the provided item ids. Never invent ids.",
+    "- Omit items that do not clearly belong to any group.",
+    "- Do NOT duplicate or restate existing or previously rejected groups; propose only missing work.",
+    "- Use short, exact names the team would use in conversation.",
+    "",
+    "Return ONLY a JSON object of the form:",
+    '{ "features": [ { "name": string, "summary": string, "members": string[] } ] }',
+    "Each members entry is an id from the inventory. No prose outside the JSON."
+  ].join("\n");
+}
+var FEATURE_DISCOVERY_SYSTEM = featureDiscoverySystem();
 
 // packages/shared/dist/light-native.js
 var LIGHT_READER_LIMITS = Object.freeze({
@@ -8841,19 +8882,19 @@ var ContextManifestV1Schema = external_exports.object({
       location: `linked_contexts.${index}`
     }))
   ];
-  references.forEach(({ ref, path: path9, location }) => {
+  references.forEach(({ ref, path: path10, location }) => {
     const identity = contextReferenceIdentityKey(ref);
     const prior = seen.get(identity);
     if (prior && prior.revision !== ref.revision) {
       ctx.addIssue({
         code: external_exports.ZodIssueCode.custom,
-        path: path9,
+        path: path10,
         message: `context ${identity} has conflicting revisions in ${prior.location} and ${location}`
       });
     } else if (prior && location.startsWith("linked_contexts.")) {
       ctx.addIssue({
         code: external_exports.ZodIssueCode.custom,
-        path: path9,
+        path: path10,
         message: `duplicate linked context ${identity}`
       });
     }
@@ -9167,11 +9208,11 @@ var ContextBundleV1Schema = external_exports.object({
         path: ["coverage", coverageIndex, "omitted_contexts", index, "context_ref"]
       }))
     ];
-    for (const { ref, path: path9 } of references) {
+    for (const { ref, path: path10 } of references) {
       if (!contextKeys.has(contextReferenceKey(ref))) {
         ctx.addIssue({
           code: external_exports.ZodIssueCode.custom,
-          path: path9,
+          path: path10,
           message: "provider coverage is outside the exact manifest contexts"
         });
       }
@@ -10395,6 +10436,21 @@ var ThoughtPreferencesReceiptV2Schema = external_exports.object({
   scope: external_exports.enum(["personal", "project", "team"]),
   replayed: external_exports.boolean()
 }).strict();
+var ThoughtLibraryArchiveV2Schema = external_exports.object({
+  version: external_exports.literal(2),
+  thought_id: Id,
+  archived: external_exports.boolean(),
+  idempotency_key: Key
+}).strict();
+var ThoughtLibraryArchiveReceiptV2Schema = external_exports.object({
+  version: external_exports.literal(2),
+  receipt_id: Id,
+  thought_id: Id,
+  cursor: Revision,
+  archived: external_exports.boolean(),
+  archived_at: Time.nullable(),
+  replayed: external_exports.boolean()
+}).strict();
 var ThoughtTopicDesignateV2Schema = external_exports.object({
   version: external_exports.literal(2),
   root_thought_id: Id,
@@ -10600,7 +10656,7 @@ var ThoughtTopicOperationReceiptV2Schema = external_exports.object({
 var ThoughtListCursorV2Schema = external_exports.object({ updated_at: Time, id: Id }).strict();
 var ThoughtWorkspaceListQueryV2Schema = external_exports.object({
   query: external_exports.string().trim().max(160).default(""),
-  filter: external_exports.enum(["recent", "personal", "team", "project", "starred", "rooms"]).default("recent"),
+  filter: external_exports.enum(["recent", "personal", "team", "project", "starred", "rooms", "archived"]).default("recent"),
   limit: external_exports.number().int().min(1).max(100).default(30),
   cursor: ThoughtListCursorV2Schema.nullable().default(null)
 }).strict();
@@ -11147,6 +11203,7 @@ var ExperienceHarnessManifestV2Schema = external_exports.object({
   root_thought_id: external_exports.string().uuid(),
   root_revision_token: external_exports.string().min(1).max(2048),
   context: ContextManifestV1Schema,
+  harness: external_exports.object({ output_mode: external_exports.enum(["inline", "resource"]) }).strict().optional(),
   nodes: external_exports.array(
     external_exports.object({
       id: external_exports.string().uuid(),
@@ -11171,7 +11228,12 @@ var ExperienceHarnessSaveV2Schema = external_exports.object({
   root_revision_token: external_exports.string().min(1).max(2048),
   harness_id: external_exports.string().uuid().nullable().default(null),
   expected_revision: external_exports.number().int().positive().nullable().default(null),
-  definition: ExperienceHarnessManifestV2Schema.pick({ context: true, nodes: true, edges: true })
+  definition: ExperienceHarnessManifestV2Schema.pick({
+    context: true,
+    nodes: true,
+    edges: true,
+    harness: true
+  })
 }).strict().refine(
   (input) => input.harness_id === null === (input.expected_revision === null),
   "Existing harness requires its current revision"
@@ -11354,6 +11416,9 @@ var ThoughtHandoffReceiptV2Schema = external_exports.object({
   stale: external_exports.boolean(),
   replayed: external_exports.boolean().optional()
 }).passthrough();
+
+// packages/shared/dist/ops-watch.js
+var OPS_DIAGNOSE_SEV2_AFTER_MS = 15 * 6e4;
 
 // packages/shared/dist/entitlements.js
 var COORDINATION_SELF = [
@@ -12045,10 +12110,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path9) {
-  if (!path9)
+function getElementAtPath(obj, path10) {
+  if (!path10)
     return obj;
-  return path9.reduce((acc, key) => acc?.[key], obj);
+  return path10.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -12368,11 +12433,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path9, issues) {
+function prefixIssues(path10, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path9);
+    iss.path.unshift(path10);
     return iss;
   });
 }
@@ -12509,7 +12574,7 @@ function treeifyError(error40, _mapper) {
     return issue2.message;
   };
   const result = { errors: [] };
-  const processError = (error41, path9 = []) => {
+  const processError = (error41, path10 = []) => {
     var _a, _b;
     for (const issue2 of error41.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
@@ -12519,7 +12584,7 @@ function treeifyError(error40, _mapper) {
       } else if (issue2.code === "invalid_element") {
         processError({ issues: issue2.issues }, issue2.path);
       } else {
-        const fullpath = [...path9, ...issue2.path];
+        const fullpath = [...path10, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -12549,9 +12614,9 @@ function treeifyError(error40, _mapper) {
   processError(error40);
   return result;
 }
-function toDotPath(path9) {
+function toDotPath(path10) {
   const segs = [];
-  for (const seg of path9) {
+  for (const seg of path10) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -23209,10 +23274,10 @@ function validateFlowDefinitionSemantics(flow) {
       ],
       ...stage.bypass_target === null ? [] : [{ target: stage.bypass_target, path: `stages.${stageIndex}.bypass_target` }]
     ];
-    targets.forEach(({ target, path: path9 }) => {
+    targets.forEach(({ target, path: path10 }) => {
       if (!isReservedTarget(target) && !stageById.has(target)) {
         issues.push({
-          path: path9,
+          path: path10,
           code: "missing_transition_target",
           message: `transition target ${JSON.stringify(target)} does not exist`
         });
@@ -23242,7 +23307,7 @@ function validateFlowDefinitionSemantics(flow) {
   const visiting = /* @__PURE__ */ new Set();
   const visited = /* @__PURE__ */ new Set();
   let hasReachableEnd = false;
-  const visit = (stageId, path9, pathBounds) => {
+  const visit = (stageId, path10, pathBounds) => {
     reachable.add(stageId);
     if (visited.has(stageId)) return;
     visiting.add(stageId);
@@ -23258,7 +23323,7 @@ function validateFlowDefinitionSemantics(flow) {
         ...stage.default_transition === null ? [] : [{ target: stage.default_transition, bounded: false }],
         ...stage.bypass_target === null ? [] : [{ target: stage.bypass_target, bounded: false }]
       ];
-      const currentPath = [...path9, stageId];
+      const currentPath = [...path10, stageId];
       for (const edge of edges) {
         const { target } = edge;
         if (target === "$end") {
@@ -23366,18 +23431,18 @@ var FlowPackManifestBaseSchema = external_exports2.object({
   evals: external_exports2.array(ManifestEvalSchema).max(256),
   model_roles: external_exports2.array(ManifestModelRoleSchema).max(64)
 }).strict();
-function validateRelativePackPath(path9) {
-  if (path9.startsWith("/") || path9.startsWith("\\")) return "path must be relative";
-  if (/^[A-Za-z]:/.test(path9) || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(path9)) {
+function validateRelativePackPath(path10) {
+  if (path10.startsWith("/") || path10.startsWith("\\")) return "path must be relative";
+  if (/^[A-Za-z]:/.test(path10) || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(path10)) {
     return "drive-qualified paths and URI schemes are not allowed";
   }
-  if (/[\u0000-\u001f\u007f]/.test(path9)) return "control characters are not allowed";
-  if (/%(?:2e|2f|5c)/i.test(path9)) return "encoded path traversal is not allowed";
-  if (path9.includes("\\")) return "path must use forward slashes";
-  if (path9.split("/").some((segment) => segment === ".." || segment === ".")) {
+  if (/[\u0000-\u001f\u007f]/.test(path10)) return "control characters are not allowed";
+  if (/%(?:2e|2f|5c)/i.test(path10)) return "encoded path traversal is not allowed";
+  if (path10.includes("\\")) return "path must use forward slashes";
+  if (path10.split("/").some((segment) => segment === ".." || segment === ".")) {
     return "path traversal and dot segments are not allowed";
   }
-  if (path9.split("/").some((segment) => segment.length === 0)) {
+  if (path10.split("/").some((segment) => segment.length === 0)) {
     return "path cannot contain empty segments";
   }
   return null;
@@ -23424,22 +23489,22 @@ function validateFlowPackManifestSemantics(manifest) {
       issues
     );
     role.independence.compare_against_roles.forEach((comparedRole, comparedIndex) => {
-      const path9 = `model_roles.${roleIndex}.independence.compare_against_roles.${comparedIndex}`;
+      const path10 = `model_roles.${roleIndex}.independence.compare_against_roles.${comparedIndex}`;
       if (comparedRole === role.id) {
         issues.push({
-          path: path9,
+          path: path10,
           code: "self_referential_model_independence",
           message: "a model role cannot require independence from itself"
         });
       } else if (!modelRolesById.has(comparedRole)) {
         issues.push({
-          path: path9,
+          path: path10,
           code: "missing_independence_model_role",
           message: `independence policy references undeclared model role ${JSON.stringify(comparedRole)}`
         });
       } else if (modelRolesById.get(comparedRole)?.independence !== null) {
         issues.push({
-          path: path9,
+          path: path10,
           code: "independence_reference_not_author",
           message: `independence policy must compare against an author role; ${JSON.stringify(comparedRole)} declares its own independence policy`
         });
@@ -23523,17 +23588,204 @@ var NEEDS_YOU_HORIZON_DAYS = 14;
 var HORIZON_MS = NEEDS_YOU_HORIZON_DAYS * 24 * 60 * 60 * 1e3;
 var STALLED_GOAL_AGE_MS = 30 * 24 * 60 * 60 * 1e3;
 
+// packages/shared/dist/research-collection.js
+var ResearchCollectionSourceSchema = external_exports.object({
+  url: external_exports.string().url().max(2048).refine((value) => {
+    try {
+      const url2 = new URL(value);
+      return url2.protocol === "https:" && !url2.username && !url2.password && !url2.hash;
+    } catch {
+      return false;
+    }
+  }, "Use a public HTTPS feed URL"),
+  label: external_exports.string().trim().min(1).max(120),
+  category: external_exports.enum(["official", "community"])
+}).strict();
+var ResearchCollectionSchema = external_exports.object({
+  topics: external_exports.array(external_exports.string().trim().min(2).max(100)).min(1).max(10),
+  sources: external_exports.array(ResearchCollectionSourceSchema).min(1).max(4)
+}).strict();
+
+// packages/shared/dist/feature-tracking.js
+var FEATURE_TRACKING_MODES = ["off", "suggest", "assist", "auto"];
+var FEATURE_NOUNS = ["feature", "workstream", "highlight"];
+var FEATURE_CONTEXT_MODES = ["always", "auto", "off"];
+var FeatureTrackingPolicySchema = external_exports.object({
+  mode: external_exports.enum(FEATURE_TRACKING_MODES),
+  source: external_exports.enum(["light", "project", "account"]),
+  noun: external_exports.enum(FEATURE_NOUNS),
+  project_kind: external_exports.enum(["code", "general"]).nullable(),
+  context_mode: external_exports.enum(FEATURE_CONTEXT_MODES)
+});
+
+// packages/shared/dist/feature-system-contracts.js
+var RESOURCE_ATTACHMENT_ROLES = [
+  "report",
+  "screenshot",
+  "log",
+  "output",
+  "reference"
+];
+
+// packages/shared/dist/files.js
+var FileProvenanceSchema = external_exports.object({
+  client: external_exports.enum(["web", "cli", "mcp", "api"]).default("api"),
+  agent_kind: external_exports.string().max(100).optional(),
+  agent_installation_id: external_exports.string().max(200).optional(),
+  session_id: external_exports.string().max(200).optional()
+}).strict();
+var FileUploadPreparedResponseV1Schema = external_exports.object({
+  receipt: ResourceUploadReceiptV2Schema,
+  upload_url: external_exports.string().url().nullable(),
+  upload_headers: external_exports.object({ "content-type": external_exports.string(), "x-upsert": external_exports.literal("false") }).strict()
+}).strict();
+var FileUploadDeduplicatedResponseV1Schema = external_exports.object({
+  version: external_exports.literal(1),
+  state: external_exports.literal("completed"),
+  deduplicated: external_exports.literal(true),
+  resource_id: external_exports.string().uuid(),
+  version_id: external_exports.string().uuid(),
+  sha256: external_exports.string().regex(/^[0-9a-f]{64}$/),
+  document_id: external_exports.string().uuid().optional()
+}).strict();
+var FileUploadPrepareResponseV1Schema = external_exports.union([
+  FileUploadPreparedResponseV1Schema,
+  FileUploadDeduplicatedResponseV1Schema
+]);
+var FileUploadFinalizeResponseV1Schema = external_exports.object({
+  resource_id: external_exports.string().uuid(),
+  version_id: external_exports.string().uuid(),
+  sha256: external_exports.string().regex(/^[0-9a-f]{64}$/),
+  idempotent_replay: external_exports.boolean(),
+  document_id: external_exports.string().uuid().optional()
+}).strict();
+var FileAttachmentHostSchema = external_exports.object({
+  kind: external_exports.enum(["feature", "project_work_item", "flow_stage_run", "thought"]),
+  id: external_exports.string().uuid()
+}).strict();
+var FileAttachmentInputSchema = external_exports.object({
+  host: FileAttachmentHostSchema,
+  pinned_version_id: external_exports.string().uuid().optional(),
+  role: external_exports.enum(RESOURCE_ATTACHMENT_ROLES).default("reference"),
+  caption: external_exports.string().max(500).optional(),
+  provenance: FileProvenanceSchema.default({})
+}).strict();
+var FileAttachmentReceiptSchema = external_exports.object({
+  attachment_id: external_exports.string().uuid(),
+  resource_id: external_exports.string().uuid(),
+  version_id: external_exports.string().uuid()
+}).strict();
+var FileDetachInputSchema = external_exports.object({
+  attachment_id: external_exports.string().uuid(),
+  host: FileAttachmentHostSchema
+}).strict();
+var ResourcePublicLinkWriteSchema = external_exports.discriminatedUnion("action", [
+  external_exports.object({
+    action: external_exports.literal("create"),
+    expires_in_days: external_exports.union([external_exports.literal(1), external_exports.literal(7), external_exports.literal(30)]).default(7),
+    pinned_version_id: external_exports.string().uuid().nullable().optional(),
+    embedded_resource_ids: external_exports.array(external_exports.string().uuid()).max(50).default([]),
+    embedded_resource_versions: external_exports.record(external_exports.string().uuid(), external_exports.string().uuid()).optional()
+  }).strict(),
+  external_exports.object({ action: external_exports.literal("revoke"), id: external_exports.string().uuid() }).strict()
+]);
+var ResourcePublicLinksSchema = external_exports.object({
+  version: external_exports.literal(1),
+  resource_id: external_exports.string().uuid(),
+  token: external_exports.string().nullable(),
+  links: external_exports.array(
+    external_exports.object({
+      id: external_exports.string().uuid(),
+      created_at: external_exports.string(),
+      expires_at: external_exports.string(),
+      revoked_at: external_exports.string().nullable(),
+      pinned_version_id: external_exports.string().uuid().nullable(),
+      embedded_resource_ids: external_exports.array(external_exports.string().uuid()).max(50),
+      embedded_resource_versions: external_exports.record(external_exports.string().uuid(), external_exports.string().uuid())
+    })
+  )
+});
+var ResourcePublicMaterialSchema = external_exports.object({
+  resource: external_exports.object({
+    id: external_exports.string().uuid(),
+    title: external_exports.string(),
+    kind: external_exports.string(),
+    mime_type: external_exports.string(),
+    byte_size: external_exports.number().nonnegative()
+  }),
+  version_id: external_exports.string().uuid(),
+  content: external_exports.string().max(1048576).nullable(),
+  storage_locator: external_exports.object({
+    bucket: external_exports.literal("thought-resource-originals"),
+    path: external_exports.string().min(1).max(1024),
+    original_filename: external_exports.string().nullable()
+  }).nullable(),
+  embedded_resource_ids: external_exports.array(external_exports.string().uuid()).max(50).optional(),
+  expires_at: external_exports.string().optional()
+});
+
+// packages/shared/dist/feature-doc.js
+var FeatureDocNarrativeSchema = external_exports.object({
+  overview: external_exports.string().max(1200),
+  why: external_exports.string().max(1200),
+  how_it_works: external_exports.string().max(1200)
+}).strict();
+
+// packages/shared/dist/file-formats.js
+var KIND_MAX_BYTES = {
+  image: 10 * 1024 * 1024,
+  text: 5 * 1024 * 1024,
+  markdown: 5 * 1024 * 1024,
+  dataset: 5 * 1024 * 1024,
+  pdf: 25 * 1024 * 1024,
+  document: 25 * 1024 * 1024,
+  audio: 25 * 1024 * 1024,
+  video: 25 * 1024 * 1024
+};
+
+// packages/shared/dist/feature-binding.js
+var FeatureCaptureFieldsSchema = external_exports.object({
+  session_id: external_exports.string().trim().min(1).max(256).nullish(),
+  git_branch: external_exports.string().trim().min(1).max(300).nullish(),
+  feature_id: external_exports.string().uuid().nullish()
+});
+
+// packages/shared/dist/feature-work.js
+var Receipt = external_exports.object({
+  scanned: external_exports.number().int().nonnegative().max(200),
+  linked: external_exports.number().int().nonnegative().max(200),
+  suggestions: external_exports.array(
+    external_exports.object({
+      work_item_id: external_exports.string().uuid(),
+      feature_id: external_exports.string().uuid(),
+      method: external_exports.enum(["binding", "handoff", "embedding"]),
+      confidence: external_exports.number().min(0).max(1)
+    })
+  ).max(200),
+  next_cursor: external_exports.string().uuid().nullable(),
+  reason: external_exports.string().optional()
+});
+
 // packages/plugin-core/src/memlin-api-client.ts
 init_auth_refusal();
 import { readFileSync } from "node:fs";
 import crypto2 from "node:crypto";
-import os4 from "node:os";
+import os5 from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // packages/plugin-core/src/host.ts
 import os3 from "node:os";
 import path4 from "node:path";
+
+// packages/plugin-core/src/private-mode.ts
+init_atomic_rename();
+import { promises as fs4 } from "node:fs";
+import path5 from "node:path";
+import os4 from "node:os";
+var PRIVATE_TTL_MS = 24 * 60 * 60 * 1e3;
+var DENIED_TTL_MS = 10 * 60 * 1e3;
+var FLOOR_TTL_MS = 30 * 24 * 60 * 60 * 1e3;
 
 // packages/plugin-core/src/memlin-api-client.ts
 var DEFAULT_API_URL = "https://memlin.ai/api/v1";
@@ -23543,19 +23795,19 @@ var RESOLVE_V2_MAX_LINE_BYTES = 2 * 1024 * 1024;
 init_workspace_binding();
 init_auth_refusal();
 function globalConfigFilePath() {
-  return process.env.MEMLIN_CONFIG_FILE || path6.join(os5.homedir(), ".config", "memlin", "config.json");
+  return process.env.MEMLIN_CONFIG_FILE || path7.join(os7.homedir(), ".config", "memlin", "config.json");
 }
-var CONFIG_DIR = path6.join(os5.homedir(), ".config", "memlin");
-var TOKEN_FILE = path6.join(CONFIG_DIR, "token.json");
+var CONFIG_DIR = path7.join(os7.homedir(), ".config", "memlin");
+var TOKEN_FILE = path7.join(CONFIG_DIR, "token.json");
 async function writeGlobalConfig(config2) {
   const file2 = globalConfigFilePath();
-  await fs5.mkdir(path6.dirname(file2), { recursive: true });
-  const tmp = path6.join(
-    path6.dirname(file2),
-    `${path6.basename(file2)}.tmp-${process.pid}-${randomUUID3()}`
+  await fs6.mkdir(path7.dirname(file2), { recursive: true });
+  const tmp = path7.join(
+    path7.dirname(file2),
+    `${path7.basename(file2)}.tmp-${process.pid}-${randomUUID3()}`
   );
-  await fs5.writeFile(tmp, JSON.stringify(config2, null, 2), { mode: 384 });
-  await fs5.chmod(tmp, 384).catch(() => {
+  await fs6.writeFile(tmp, JSON.stringify(config2, null, 2), { mode: 384 });
+  await fs6.chmod(tmp, 384).catch(() => {
   });
   await atomicRename(tmp, file2);
 }
@@ -23569,17 +23821,17 @@ function accessTokenSubject(accessToken) {
 }
 
 // packages/plugin-core/src/login-bootstrap.ts
-import { promises as fs7 } from "node:fs";
-import path8 from "node:path";
+import { promises as fs8 } from "node:fs";
+import path9 from "node:path";
 import { randomUUID as randomUUID4 } from "node:crypto";
 init_atomic_rename();
 init_auth_refusal();
 
 // packages/plugin-core/src/plugin-install.ts
-import { promises as fs6 } from "node:fs";
+import { promises as fs7 } from "node:fs";
 import { existsSync } from "node:fs";
-import path7 from "node:path";
-import os6 from "node:os";
+import path8 from "node:path";
+import os8 from "node:os";
 
 // packages/plugin-core/src/login-bootstrap.ts
 var LoginBootstrapError = class extends Error {
@@ -23596,7 +23848,7 @@ var DEFAULT_PUBLICATION_DEPENDENCIES = {
 };
 async function readSnapshot(file2) {
   try {
-    return await fs7.readFile(file2);
+    return await fs8.readFile(file2);
   } catch (error40) {
     if (error40.code === "ENOENT") return null;
     throw error40;
@@ -23604,16 +23856,16 @@ async function readSnapshot(file2) {
 }
 async function restoreSnapshot(file2, snapshot) {
   if (snapshot === null) {
-    await fs7.rm(file2, { force: true });
+    await fs8.rm(file2, { force: true });
     return;
   }
-  await fs7.mkdir(path8.dirname(file2), { recursive: true });
-  const tmp = path8.join(
-    path8.dirname(file2),
-    `${path8.basename(file2)}.rollback-${process.pid}-${randomUUID4()}`
+  await fs8.mkdir(path9.dirname(file2), { recursive: true });
+  const tmp = path9.join(
+    path9.dirname(file2),
+    `${path9.basename(file2)}.rollback-${process.pid}-${randomUUID4()}`
   );
-  await fs7.writeFile(tmp, snapshot, { mode: 384 });
-  await fs7.chmod(tmp, 384).catch(() => {
+  await fs8.writeFile(tmp, snapshot, { mode: 384 });
+  await fs8.chmod(tmp, 384).catch(() => {
   });
   await atomicRename(tmp, file2);
 }

@@ -19,10 +19,12 @@ Claude Code plugin (`apps/cli-plugin`). It shares the host-agnostic engine in
 - **`sessionStart`** — pulls the project's plans and injects a Memlin status
   note via `additional_context`.
 - **`beforeSubmitPrompt`** — resolves Memlin context for the prompt and
-  returns it as `additional_context`. Newer Cursor builds inject this
-  per-prompt; if a build ignores `additional_context` on this hook, the
-  always-applied `rules/memlin.mdc` instructs the agent to call
-  `memlin_resolve_task` itself, so context still reaches the model.
+  returns it as a best-effort `additional_context` extension. Cursor does not
+  document context injection for this hook. The always-applied rule requires
+  `memlin_resolve_task` automatically before answering or working when no fresh
+  bundle is present, including the first prompt of a new chat. The rep does
+  not need to mention Memlin or repeat the question. A session status note
+  must never suppress that retrieval.
 - **`afterFileEdit`** — pushes an edited plan file back to Memlin.
 - **Full agent lifecycle telemetry** — session start/end, successful and failed
   tool calls, shell and MCP execution, file reads/edits, compaction, responses,

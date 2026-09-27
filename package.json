@@ -1,6 +1,6 @@
 {
   "name": "@memlin/cursor-plugin-bundle",
-  "version": "0.3.29",
+  "version": "0.3.37",
   "type": "module",
   "private": true
 }
