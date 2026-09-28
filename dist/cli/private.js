@@ -417,6 +417,16 @@ var init_companion_client = __esm({
     DEFAULT_CALL_TIMEOUT_MS = 1e3;
     CALL_TIMEOUTS = {
       "workspace.resolve": 2e3,
+      "nativeDevices.status": 3e4,
+      "nativeDevices.list": 3e4,
+      "nativeDevices.pairStart": 3e4,
+      "nativeDevices.pairConfirm": 3e4,
+      "nativeDevices.trust": 3e4,
+      "nativeDevices.revoke": 3e4,
+      "nativeDevices.renew": 6e4,
+      "nativeDevices.keyOffer": 6e4,
+      "nativeDevices.keyOffers": 6e4,
+      "nativeDevices.keyAccept": 6e4,
       "resolve.start": 750,
       "resolve.reuse": 4500,
       "resolve.reserve": 750,
@@ -4273,6 +4283,30 @@ import path2 from "node:path";
 import os from "node:os";
 var PRIVATE_HEADER = "Memlin-Private";
 var PRIVATE_UNTIL_HEADER = "Memlin-Private-Until";
+var PRIVATE_LEVEL_HEADER = "Memlin-Private-Level";
+function normalizeLevel(raw) {
+  return raw === "read_only" ? "read_only" : "private";
+}
+var READ_ONLY_BLOCKED_PREFIXES = [
+  "/scribe",
+  "/memory",
+  "/documents",
+  "/decisions",
+  "/inbox",
+  "/promote"
+];
+var READ_ONLY_ALLOWED_WRITES = [
+  /^POST \/documents\/search$/,
+  /^POST \/decisions\/[^/]+\/asked$/
+];
+function isMemoryWrite(method, pathAndQuery) {
+  if (method === "GET") return false;
+  const pathOnly = pathAndQuery.split("?")[0] ?? pathAndQuery;
+  if (!READ_ONLY_BLOCKED_PREFIXES.some((p) => pathOnly === p || pathOnly.startsWith(`${p}/`))) {
+    return false;
+  }
+  return !READ_ONLY_ALLOWED_WRITES.some((re) => re.test(`${method} ${pathOnly}`));
+}
 var PRIVATE_TTL_MS = 24 * 60 * 60 * 1e3;
 var PRIVATE_ALLOWED_WRITES = [
   "POST /resolve",
@@ -4311,21 +4345,28 @@ async function writePrivateState(state, now) {
   await fs2.writeFile(tmp, JSON.stringify(state, null, 2), { mode: 384 });
   await atomicRename(tmp, file2);
 }
-function envPrivate() {
+function envLevel() {
   const v = process.env.MEMLIN_PRIVATE?.trim().toLowerCase();
-  return v === "1" || v === "true" || v === "on";
+  if (v === "1" || v === "true" || v === "on" || v === "private") return "private";
+  if (v === "read-only" || v === "read_only" || v === "readonly") return "read_only";
+  return null;
 }
 function currentSessionId() {
   return process.env.MEMLIN_SESSION_ID || process.env.CLAUDE_CODE_SESSION_ID || null;
 }
-async function isPrivateSession(sessionId = currentSessionId(), now = Date.now(), accountId = null) {
+async function captureLevel(sessionId = currentSessionId(), now = Date.now(), accountId = null) {
   const state = await readPrivateState();
-  if (accountId && accountDenied(state, accountId, now)) return false;
-  if (envPrivate()) return true;
-  if (accountId && accountPrivateActive(state, accountId, now)) return true;
-  if (!sessionId) return false;
-  const entry = state.sessions[sessionId];
-  return Boolean(entry && entry.expires_at > now);
+  const asked = [];
+  const env = envLevel();
+  if (env) asked.push(env);
+  if (accountId && accountPrivateActive(state, accountId, now)) {
+    asked.push(normalizeLevel(state.accounts[accountId].level));
+  }
+  const entry = sessionId ? state.sessions[sessionId] : void 0;
+  if (entry && entry.expires_at > now) asked.push(normalizeLevel(entry.level));
+  const denied = Boolean(accountId && accountDenied(state, accountId, now));
+  if (asked.includes("private") && !denied) return "private";
+  return asked.includes("read_only") ? "read_only" : null;
 }
 function accountDenied(state, accountId, now) {
   const entry = state.denied?.[accountId];
@@ -4335,7 +4376,7 @@ function accountPrivateActive(state, accountId, now) {
   const entry = state.accounts?.[accountId];
   return Boolean(entry && (entry.until === null || entry.until > now));
 }
-async function notePrivateUntil(accountId, header, now = Date.now()) {
+async function notePrivateUntil(accountId, header, now = Date.now(), levelHeader = null) {
   const state = await readPrivateState();
   if (header === "denied") {
     const prev2 = state.denied?.[accountId];
@@ -4352,14 +4393,17 @@ async function notePrivateUntil(accountId, header, now = Date.now()) {
     const at = Date.parse(header);
     until = Number.isFinite(at) && at > now ? at : void 0;
   }
-  if (until !== void 0 && state.denied?.[accountId]) delete state.denied[accountId];
+  const level = normalizeLevel(levelHeader);
+  if (until !== void 0 && level === "private" && state.denied?.[accountId]) {
+    delete state.denied[accountId];
+  }
   const prev = state.accounts?.[accountId];
   if (until === void 0) {
     if (!prev) return;
     delete state.accounts[accountId];
   } else {
-    if (prev && prev.until === until) return;
-    state.accounts = { ...state.accounts, [accountId]: { until, seen_at: now } };
+    if (prev && prev.until === until && normalizeLevel(prev.level) === level) return;
+    state.accounts = { ...state.accounts, [accountId]: { until, seen_at: now, level } };
   }
   await writePrivateState(state, now);
 }
@@ -4373,7 +4417,8 @@ async function setPrivateSession(sessionId, on, opts = {}) {
     state.sessions[sessionId] = {
       started_at: state.sessions[sessionId]?.started_at ?? now,
       expires_at: now + PRIVATE_TTL_MS,
-      cwd: opts.cwd ?? null
+      cwd: opts.cwd ?? null,
+      level: opts.level ?? "private"
     };
   } else {
     delete state.sessions[sessionId];
@@ -4383,19 +4428,20 @@ async function setPrivateSession(sessionId, on, opts = {}) {
 }
 async function privateStatus(sessionId = currentSessionId(), now = Date.now(), accountId = null) {
   const state = await readPrivateState();
-  if (accountId && accountDenied(state, accountId, now)) {
-    return { on: false, source: "denied", expiresAt: null };
-  }
-  if (envPrivate()) return { on: true, source: "env", expiresAt: null };
-  if (accountId && accountPrivateActive(state, accountId, now)) {
-    return { on: true, source: "account", expiresAt: state.accounts[accountId].until };
-  }
   const id = sessionId ?? state.last_toggled?.session_id ?? null;
-  const entry = id ? state.sessions[id] : void 0;
-  if (entry && entry.expires_at > now) {
-    return { on: true, source: "session", expiresAt: entry.expires_at };
+  const level = await captureLevel(id, now, accountId);
+  if (!level) {
+    const denied = Boolean(accountId && accountDenied(state, accountId, now));
+    return { on: false, source: denied ? "denied" : "off", expiresAt: null, level: null };
   }
-  return { on: false, source: "off", expiresAt: null };
+  const env = envLevel();
+  if (env === level) return { on: true, source: "env", expiresAt: null, level };
+  const account = accountId ? state.accounts?.[accountId] : void 0;
+  if (account && accountPrivateActive(state, accountId, now) && normalizeLevel(account.level) === level) {
+    return { on: true, source: "account", expiresAt: account.until, level };
+  }
+  const entry = id ? state.sessions[id] : void 0;
+  return { on: true, source: "session", expiresAt: entry?.expires_at ?? null, level };
 }
 async function raiseFloor(state, sessionId, transcriptPath, now) {
   let chars = null;
@@ -4428,9 +4474,10 @@ function isPrivateAllowedWrite(method, pathAndQuery) {
   const pathOnly = pathAndQuery.split("?")[0];
   return PRIVATE_ALLOWED_WRITES.includes(`${method} ${pathOnly}`);
 }
+var READ_ONLY_ON_NOTICE = "Memlin read-only mode is ON for this session. Memlin context still loads and your team still sees this work, but nothing changes team memory: no scribe capture, no memory proposals, no saved memories, skills or decisions. Turn it off with /memlin-private off. It ends with the session.";
 var PRIVATE_ON_NOTICE = "Memlin private mode is ON for this session. Memlin context still loads, but nothing from this session is saved: no scribe capture, no plan sync, no activity, no audit. Turn it off with /memlin-private off. It ends with the session.";
 var PRIVATE_DENIED_NOTICE = "Memlin private mode is not available to you in this workspace \u2014 its owners or admins limit who can use it (Settings \u2192 Private mode). This session is captured normally.";
-var PRIVATE_OFF_NOTICE = "Memlin private mode is OFF. This session is captured normally from here on; the private stretch before it was not saved.";
+var PRIVATE_OFF_NOTICE = "Memlin private and read-only mode are OFF. This session is captured normally from here on; nothing before it was saved or learned from.";
 
 // packages/plugin-core/src/client.ts
 import { promises as fs6 } from "node:fs";
@@ -9375,6 +9422,139 @@ function estCostUsd(inputTokens, usdPerMTok) {
 var SONNET_BLENDED_USD_PER_MTOK = SONNET_INPUT_USD_PER_MTOK + OUTPUT_MULTIPLIER * SONNET_OUTPUT_USD_PER_MTOK;
 var SAVINGS_USD_PER_TOKEN = estCostUsd(1);
 
+// packages/shared/dist/update-feed.js
+var FEED_FORMAT = "memlin.feed.v1";
+var FeedSeveritySchema = external_exports.enum(["info", "notable", "action"]);
+var FeedKeySchema = external_exports.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/);
+var FeedCitationSchema = external_exports.object({
+  url: external_exports.string().url().max(2048).refine((value) => value.startsWith("https://"), "Citations must be https"),
+  title: external_exports.string().trim().min(1).max(300)
+}).strict();
+var modelId = external_exports.string().trim().min(1).max(240);
+var perMTok = external_exports.number().nonnegative().max(1e5);
+var PricesSchema = external_exports.object({
+  input: perMTok.nullable(),
+  output: perMTok.nullable(),
+  cache_read: perMTok.nullable().optional(),
+  cache_write: perMTok.nullable().optional()
+}).strict();
+var AiChangeAuthoritySchema = external_exports.enum(["authoritative", "reported", "community"]);
+var AiChangeDetailsSchema = external_exports.discriminatedUnion("kind", [
+  external_exports.object({
+    kind: external_exports.literal("price_change"),
+    authority: AiChangeAuthoritySchema,
+    vendor: external_exports.string().max(40),
+    model: modelId,
+    before: PricesSchema.nullable(),
+    after: PricesSchema,
+    effective_at: external_exports.string().datetime().nullable()
+  }).strict(),
+  external_exports.object({
+    kind: external_exports.literal("new_model"),
+    authority: AiChangeAuthoritySchema,
+    vendor: external_exports.string().max(40),
+    model: modelId,
+    family: external_exports.string().max(80).nullable(),
+    predecessor: modelId.nullable(),
+    prices: PricesSchema.nullable()
+  }).strict(),
+  external_exports.object({
+    kind: external_exports.enum(["deprecation", "retirement"]),
+    authority: AiChangeAuthoritySchema,
+    vendor: external_exports.string().max(40),
+    model: modelId,
+    retire_at: external_exports.string().datetime().nullable(),
+    replacement: modelId.nullable()
+  }).strict(),
+  external_exports.object({
+    kind: external_exports.enum(["tool_release", "breaking_change"]),
+    authority: AiChangeAuthoritySchema,
+    vendor: external_exports.string().max(40),
+    tool: external_exports.string().regex(/^[a-z0-9][a-z0-9:@/._-]{1,80}$/),
+    version: external_exports.string().max(80),
+    breaking: external_exports.array(external_exports.string().max(300)).max(10)
+  }).strict(),
+  external_exports.object({
+    kind: external_exports.literal("news"),
+    authority: AiChangeAuthoritySchema,
+    vendor: external_exports.string().max(40).nullable()
+  }).strict()
+]);
+var ModelWatchAlertDetailsSchema = external_exports.object({
+  kind: external_exports.enum([
+    "price_change",
+    "new_model",
+    "deprecation",
+    "retirement",
+    "tool_release",
+    "breaking_change",
+    "news"
+  ]),
+  change_entry_id: external_exports.string().uuid(),
+  evidence: external_exports.object({
+    models_used: external_exports.array(external_exports.object({ model: modelId, tokens_30d: external_exports.number().int().nonnegative() }).strict()).max(20),
+    monthly_cost_delta_usd: external_exports.number().nullable(),
+    files: external_exports.array(external_exports.object({ repo: external_exports.string().max(200), path: external_exports.string().max(500) }).strict()).max(50),
+    workflows: external_exports.array(external_exports.object({ id: external_exports.string().uuid(), title: external_exports.string().max(240) }).strict()).max(20),
+    host_versions: external_exports.array(external_exports.object({ tool: external_exports.string().max(80), version: external_exports.string().max(80) }).strict()).max(10)
+  }).strict()
+}).strict();
+var FeedEntryInputSchema = external_exports.object({
+  dedupe_key: external_exports.string().trim().min(1).max(300),
+  kind: external_exports.string().regex(/^[a-z][a-z_]{1,39}$/),
+  severity: FeedSeveritySchema,
+  title: external_exports.string().trim().min(1).max(200),
+  summary: external_exports.string().max(600).default(""),
+  body_md: external_exports.string().max(2e3).default(""),
+  citations: external_exports.array(FeedCitationSchema).min(1).max(20),
+  details: external_exports.record(external_exports.string(), external_exports.unknown()).default({}),
+  subjects: external_exports.record(external_exports.string(), external_exports.unknown()).default({}),
+  project_id: external_exports.string().uuid().nullable().default(null),
+  receipt: external_exports.record(external_exports.string(), external_exports.unknown()).optional()
+}).strict();
+var FeedEntrySchema = external_exports.object({
+  id: external_exports.string().uuid(),
+  kind: external_exports.string(),
+  severity: FeedSeveritySchema,
+  title: external_exports.string(),
+  summary: external_exports.string(),
+  body_md: external_exports.string(),
+  citations: external_exports.array(FeedCitationSchema),
+  details: external_exports.record(external_exports.string(), external_exports.unknown()),
+  subjects: external_exports.record(external_exports.string(), external_exports.unknown()),
+  project_id: external_exports.string().uuid().nullable(),
+  producer: external_exports.enum(["workflow", "lane"]),
+  content_sha256: external_exports.string(),
+  supersedes_id: external_exports.string().uuid().nullable(),
+  published_at: external_exports.string(),
+  unread: external_exports.boolean()
+}).strict();
+var FeedSummarySchema = external_exports.object({
+  key: FeedKeySchema,
+  title: external_exports.string(),
+  audience: external_exports.enum(["global", "account"]),
+  entry_schema: external_exports.string(),
+  manifest_version: external_exports.number().int().positive(),
+  unread: external_exports.number().int().nonnegative()
+}).strict();
+var FeedResponseSchema = external_exports.object({
+  format: external_exports.literal(FEED_FORMAT),
+  feed: FeedSummarySchema,
+  entries: external_exports.array(FeedEntrySchema),
+  next_since: external_exports.string().nullable(),
+  generated_at: external_exports.string()
+}).strict();
+
+// packages/shared/dist/job-dispatch.js
+var JOB_KINDS = ["workflow_run", "model_watch_match", "model_watch_digest"];
+var JobMessageSchema = external_exports.object({
+  version: external_exports.literal(1),
+  kind: external_exports.enum(JOB_KINDS),
+  job_key: external_exports.string().min(1).max(200),
+  account_id: external_exports.string().uuid(),
+  delivery: external_exports.number().int().positive()
+}).strict();
+
 // packages/shared/dist/feature-discovery.js
 function featureDiscoverySystem({
   projectKind = "code",
@@ -12385,6 +12565,7 @@ var ThoughtHandoffReceiptV2Schema = external_exports.object({
 var OPS_DIAGNOSE_SEV2_AFTER_MS = 15 * 6e4;
 
 // packages/shared/dist/entitlements.js
+var FREE_KIT = ["thoughts.personal"];
 var COORDINATION_SELF = [
   "coordination.work_ledger",
   "coordination.handoffs",
@@ -12393,6 +12574,8 @@ var COORDINATION_SELF = [
   "coordination.fleet_dashboard"
 ];
 var INDIVIDUAL_KIT = [
+  ...FREE_KIT,
+  "thoughts.maps",
   ...COORDINATION_SELF,
   "roles",
   "connectors",
@@ -12412,10 +12595,11 @@ var ENTERPRISE_KIT = [
   "governance.byoc"
 ];
 var ENTITLEMENTS_BY_TIER = {
-  // Free: memory only, BYO key (AI gated separately by AI_QUOTA_BY_TIER.free = 0).
-  free: /* @__PURE__ */ new Set(),
-  // Starter: low-cost "memory + a little funded AI", still no feature gates.
-  starter: /* @__PURE__ */ new Set(),
+  // Free: Thoughts (capped by THOUGHTS_LIMITS_BY_TIER) + memory. AI is funded
+  // separately — see the signup credit grant, not AI_QUOTA_BY_TIER.
+  free: new Set(FREE_KIT),
+  // Starter: low-cost "memory + a little funded AI"; same feature set as Free.
+  starter: new Set(FREE_KIT),
   // Pro = Personal Pro.
   pro: new Set(INDIVIDUAL_KIT),
   team: new Set(TEAM_KIT),
@@ -24563,7 +24747,12 @@ var ResearchCollectionSourceSchema = external_exports.object({
     }
   }, "Use a public HTTPS feed URL"),
   label: external_exports.string().trim().min(1).max(120),
-  category: external_exports.enum(["official", "community"])
+  category: external_exports.enum(["official", "community"]),
+  /** Omitted: inferred (a GitHub releases.atom URL reads the latest stable
+   * release; anything else is RSS/Atom). `github_releases` reads the ten
+   * most recent stable releases; `page` tracks a published page's sections
+   * and reports new or changed ones (needs a feed Save to record them). */
+  format: external_exports.enum(["feed", "github_releases", "page"]).optional()
 }).strict();
 var ResearchCollectionSchema = external_exports.object({
   topics: external_exports.array(external_exports.string().trim().min(2).max(100)).min(1).max(10),
@@ -24859,7 +25048,7 @@ function agentDevice() {
 var cachedAgentVersion = null;
 function agentVersion() {
   if (cachedAgentVersion) return cachedAgentVersion;
-  cachedAgentVersion = "0.3.37";
+  cachedAgentVersion = "0.3.40";
   return cachedAgentVersion;
 }
 function agentCapabilities() {
@@ -25031,6 +25220,7 @@ var MemlinApiClient = class {
       h["Memlin-Account-Id"] = this.cfg.accountId;
     }
     if (this.cfg.privateSession) h[PRIVATE_HEADER] = "1";
+    else if (this.cfg.readOnlySession) h[PRIVATE_HEADER] = "read-only";
     return h;
   }
   async request(method, pathAndQuery, body, opts = {}) {
@@ -25085,11 +25275,14 @@ var MemlinApiClient = class {
         }
       }
       const refusalCode = await this.noteAuthOutcome(res.status, parsed, refusalAccountId);
-      const privateRefusal = parsed?.code === "private_mode";
+      const refusedCode = parsed?.code;
+      const privateRefusal = refusedCode === "private_mode" || refusedCode === "read_only_mode";
       if (refusalAccountId && (res.ok || privateRefusal)) {
         await notePrivateUntil(
           refusalAccountId,
-          res.headers.get(PRIVATE_UNTIL_HEADER) ?? (parsed?.private_until ?? null)
+          res.headers.get(PRIVATE_UNTIL_HEADER) ?? (parsed?.private_until ?? null),
+          Date.now(),
+          res.headers.get(PRIVATE_LEVEL_HEADER) ?? (refusedCode === "read_only_mode" ? "read_only" : null)
         ).catch(() => {
         });
       }
@@ -25099,7 +25292,7 @@ var MemlinApiClient = class {
         throw new MemlinApiError(
           `${method} ${pathAndQuery} \u2192 ${res.status}: ${errMsg}`,
           res.status,
-          refusalCode ?? (privateRefusal ? "private_mode" : void 0)
+          refusalCode ?? (privateRefusal ? refusedCode : void 0)
         );
       }
       return parsed;
@@ -25118,7 +25311,17 @@ var MemlinApiClient = class {
   }
   /** Zero-network short circuit while a membership refusal is fresh. */
   throwIfPrivateWrite(method, pathAndQuery) {
-    if (!this.cfg.privateSession || isPrivateAllowedWrite(method, pathAndQuery)) return;
+    if (!this.cfg.privateSession) {
+      if (this.cfg.readOnlySession && isMemoryWrite(method, pathAndQuery)) {
+        throw new MemlinApiError(
+          `${method} ${pathAndQuery}: skipped \u2014 Memlin read-only mode is on for this session, so nothing may change team memory (turn it off with /memlin-private off)`,
+          423,
+          "read_only_mode"
+        );
+      }
+      return;
+    }
+    if (isPrivateAllowedWrite(method, pathAndQuery)) return;
     if (method === "POST" && pathAndQuery.split("?")[0] === "/resolve/v2") {
       throw new MemlinApiError("POST /resolve/v2 \u2192 404: progressive resolve unavailable", 404);
     }
@@ -25861,9 +26064,18 @@ var MemlinApiClient = class {
   async getPrivateMode(opts = {}) {
     return this.request("GET", "/account/private-mode", void 0, opts);
   }
-  /** PUT /account/private-mode — until: ISO timestamp, 'infinity', or null (off). */
+  /**
+   * PUT /account/private-mode — until: ISO timestamp, 'infinity', or null
+   * (off); level: 'private' (default) or 'read_only'.
+   */
   async setPrivateMode(until, opts = {}) {
-    return this.request("PUT", "/account/private-mode", { until }, opts);
+    const { level, ...requestOpts } = opts;
+    return this.request(
+      "PUT",
+      "/account/private-mode",
+      level ? { until, level } : { until },
+      requestOpts
+    );
   }
   /**
    * POST /deploy-guard — acquire, release, status, or queue the per-project
@@ -26181,6 +26393,28 @@ var MemlinApiClient = class {
       requestTimeoutMs: opts.requestTimeoutMs
     });
   }
+  /** GET /feeds — live update feeds the caller can see, with notable/action unread counts. */
+  async listFeeds(opts = {}) {
+    return this.request("GET", "/feeds", void 0, {
+      accountId: opts.accountId,
+      maxRetries: opts.maxRetries,
+      requestTimeoutMs: opts.requestTimeoutMs
+    });
+  }
+  /** GET /feeds/{key} — one update feed (memlin.feed.v1), snapshot-only. */
+  async getFeed(key, opts = {}) {
+    const qs = new URLSearchParams();
+    if (opts.project) qs.set("project", opts.project);
+    if (opts.severity) qs.set("severity", opts.severity);
+    if (opts.limit) qs.set("limit", String(opts.limit));
+    const query = qs.toString();
+    const path10 = `/feeds/${encodeURIComponent(key)}${query ? `?${query}` : ""}`;
+    return this.request("GET", path10, void 0, {
+      accountId: opts.accountId,
+      maxRetries: opts.maxRetries,
+      requestTimeoutMs: opts.requestTimeoutMs
+    });
+  }
   /** GET /decisions/{id} — one decision with its code-built evidence and cached AI explanation. */
   async getDecision(decisionId, opts = {}) {
     return this.request("GET", `/decisions/${encodeURIComponent(decisionId)}`, void 0, {
@@ -26289,15 +26523,26 @@ async function getApi(opts = {}) {
     overlay
   );
   const apiUrl = process.env.MEMLIN_API_URL?.trim() || config2.api_url || resolveApiUrl();
-  const privateSession = await isPrivateSession(void 0, void 0, config2.account_id);
+  const level = await captureLevel(void 0, void 0, config2.account_id);
+  const privateSession = level === "private";
+  const readOnlySession = level === "read_only";
   const api = new MemlinApiClient({
     baseUrl: apiUrl,
     getAccessToken: () => getIdentityBoundAccessToken(config2),
     accountId: config2.account_id,
     authRefusal: { binding: workspaceRoot, accountName: workspaceAccountName },
-    privateSession
+    privateSession,
+    readOnlySession
   });
-  return { api, config: config2, workspaceBound, workspaceRoot, workspaceAccountName, privateSession };
+  return {
+    api,
+    config: config2,
+    workspaceBound,
+    workspaceRoot,
+    workspaceAccountName,
+    privateSession,
+    readOnlySession
+  };
 }
 function applyWorkspaceOverlay(config2, overlay) {
   if (!overlay) return { workspaceBound: false, workspaceRoot: null, workspaceAccountName: null };
@@ -26376,9 +26621,9 @@ function runCliMain(main2, onError) {
 // packages/plugin-core/src/cli/private.ts
 async function main() {
   const arg = (process.argv[2] ?? "on").toLowerCase();
-  const command = arg === "on" || arg === "start" || arg === "enable" ? "on" : arg === "off" || arg === "stop" || arg === "end" || arg === "disable" ? "off" : arg === "status" ? "status" : null;
+  const command = arg === "on" || arg === "start" || arg === "enable" ? "on" : arg === "read-only" || arg === "readonly" || arg === "read_only" || arg === "ro" ? "read_only" : arg === "off" || arg === "stop" || arg === "end" || arg === "disable" ? "off" : arg === "status" ? "status" : null;
   if (!command) {
-    process.stderr.write("usage: memlin private [on|off|status]\n");
+    process.stderr.write("usage: memlin private [on|read-only|off|status]\n");
     return 2;
   }
   const ctx = await getApi().catch(() => null);
@@ -26389,12 +26634,16 @@ async function main() {
   }
   const sessionId = currentSessionId();
   if (sessionId && command !== "status") {
-    await setPrivateSession(sessionId, command === "on", { cwd: runtimeCwd() });
+    await setPrivateSession(sessionId, command !== "off", {
+      cwd: runtimeCwd(),
+      level: command === "read_only" ? "read_only" : "private"
+    });
   }
   const status = await privateStatus(sessionId, Date.now(), accountId);
+  const name = status.level === "read_only" ? "read-only" : "private";
   if (status.source === "account") {
     console.log(
-      "Memlin private mode is ON for your whole account (set in Memlin Settings or Companion)" + (status.expiresAt ? ` until ${new Date(status.expiresAt).toLocaleString()}` : "") + ". Nothing from your sessions is saved. Turn it off in Settings \u2192 Private mode or Companion."
+      `Memlin ${name} mode is ON for your whole account (set in Memlin Settings or Companion)` + (status.expiresAt ? ` until ${new Date(status.expiresAt).toLocaleString()}` : "") + (status.level === "read_only" ? ". Nothing changes team memory." : ". Nothing from your sessions is saved.") + " Turn it off in Settings \u2192 Private mode or Companion."
     );
     return 0;
   }
@@ -26404,15 +26653,17 @@ async function main() {
   }
   if (status.source === "env") {
     console.log(
-      "Memlin private mode is ON for this whole process (MEMLIN_PRIVATE is set). Unset it and restart the agent to turn it off."
+      `Memlin ${name} mode is ON for this whole process (MEMLIN_PRIVATE is set). Unset it and restart the agent to turn it off.`
     );
     return 0;
   }
-  console.log(status.on ? PRIVATE_ON_NOTICE : PRIVATE_OFF_NOTICE);
+  console.log(
+    !status.on ? PRIVATE_OFF_NOTICE : status.level === "read_only" ? READ_ONLY_ON_NOTICE : PRIVATE_ON_NOTICE
+  );
   if (status.on && status.expiresAt) {
     console.log(`Expires ${new Date(status.expiresAt).toLocaleString()} at the latest.`);
   }
-  if (!sessionId && command === "on" && !status.on) {
+  if (!sessionId && (command === "on" || command === "read_only") && !status.on) {
     console.log(
       "This host did not identify the session, so nothing was changed. Start the agent with MEMLIN_PRIVATE=1 for a private session."
     );
