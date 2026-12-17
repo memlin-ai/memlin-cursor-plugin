@@ -6,7 +6,7 @@
       "env": {
         "MEMLIN_HOST": "cursor",
         "CURSOR_WORKSPACE_ROOT": "${workspaceFolder}",
-        "MEMLIN_AGENT_VERSION": "0.3.40"
+        "MEMLIN_AGENT_VERSION": "0.3.78"
       }
     }
   }

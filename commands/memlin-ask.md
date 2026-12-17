@@ -3,5 +3,7 @@ Ask the team's Memlin workspace a natural-language question. Call the
 an appropriate `max_tokens`, then answer from the returned memory, skills,
 approved goals, schemas, and decisions. Honor approved goals and REQUIRED or
 PINNED decisions/directives as constraints; use other decisions as cited
-context. Include the returned document paths/versions as citations. Do not
-require a terminal launcher for this MCP-backed command.
+context. For any missing topic, use `memlin_search_memory` within the linked
+project and open relevant notes with `memlin_get_document`. Include document
+paths and versions as citations. Report denied or failed reads as unverified
+and preserve the user's permissions. Use only the Memlin MCP tools.

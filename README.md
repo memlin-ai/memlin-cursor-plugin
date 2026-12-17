@@ -72,3 +72,23 @@ and slash commands.
 One Companion sign-in covers the normal Cursor integration. The bundled local
 server is the only MCP owner in that workflow; do not add a second hosted MCP
 server alongside it.
+
+## Cursor CLI memory permissions
+
+Run `/memlin-doctor` in a linked project to check the connection, memory search
+and opening a note. Cursor can allow `memlin_status` while blocking the other
+reads. A CLI run can exit successfully even when Cursor denied an individual
+call. Check the tool results before relying on the answer.
+
+If Cursor reports a permission denial, review the named read in Cursor with
+your administrator if needed. For unattended CLI use, approve only the reads
+you intend to allow for that project. For example, if Cursor identifies the
+installed provider as `plugin-memlin-memlin`, the exact tool rule for opening
+a document is `Mcp(plugin-memlin-memlin:memlin_get_document)`. Resolution
+(`memlin_resolve_task`) and lookup (`memlin_search_memory`, `memlin_search`
+or `memlin_read_memory`) each have their own rule. Keep existing denials,
+team policies and write approvals in place. Avoid wildcard access.
+
+Retry the check in a fresh CLI session. A search can succeed with zero hits,
+in which case opening a note remains untested. Companion-managed tasks use
+a separate task-specific connection and do not require a global CLI grant.

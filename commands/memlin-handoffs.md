@@ -1,1 +1,1 @@
-Memlin handoffs between agents: run `memlin handoffs list` or `memlin handoffs create <target> "<task>"` in the terminal. For accept/complete/cancel use `memlin handoffs accept|complete|cancel <id>`.
+Memlin handoffs between agents: run `memlin handoffs list` or `memlin handoffs create <target> "<task>"` in the terminal. Use `memlin handoffs accept|complete|cancel <id>` only for the requested assignment. To return an ordinary handoff, run `memlin handoffs release <full-id>` from the same installation and session. Supply `--session` only with the verified current session ID.
