@@ -4312,7 +4312,7 @@ var init_constants = __esm({
 });
 
 // packages/shared/dist/schemas.js
-var UUID, DocumentKindSchema, DocumentScopeSchema, DocumentStatusSchema, AgentKindSchema, MemberRoleSchema, AccountTierSchema, SkillFrontmatterSchema, MemoryTypeSchema, MemoryFrontmatterSchema, GoalFrontmatterSchema, WriteDocumentInputSchema, DocumentPatchSchema;
+var UUID, DocumentKindSchema, DocumentScopeSchema, DocumentStatusSchema, AgentKindSchema, MemberRoleSchema, AccountTierSchema, SkillVerifySchema, SkillFrontmatterSchema, MemoryTypeSchema, MemoryFrontmatterSchema, GoalFrontmatterSchema, WriteDocumentInputSchema, DocumentPatchSchema;
 var init_schemas = __esm({
   "packages/shared/dist/schemas.js"() {
     "use strict";
@@ -4325,6 +4325,11 @@ var init_schemas = __esm({
     AgentKindSchema = external_exports.enum(AGENT_KINDS);
     MemberRoleSchema = external_exports.enum(MEMBER_ROLES);
     AccountTierSchema = external_exports.enum(ACCOUNT_TIERS);
+    SkillVerifySchema = external_exports.object({
+      command: external_exports.string().min(1).max(1e3),
+      tolerance: external_exports.number().finite().nonnegative().optional(),
+      expect: external_exports.string().max(400).optional()
+    }).strict();
     SkillFrontmatterSchema = external_exports.object({
       name: external_exports.string().min(1).max(64),
       description: external_exports.string().min(10).max(1024),
@@ -4333,7 +4338,9 @@ var init_schemas = __esm({
       "target-agents": external_exports.array(external_exports.string()).optional(),
       "component-links": external_exports.array(external_exports.string()).optional(),
       examples: external_exports.array(external_exports.any()).optional(),
-      "anti-examples": external_exports.array(external_exports.any()).optional()
+      "anti-examples": external_exports.array(external_exports.any()).optional(),
+      /** Slice 2b: host verify command for this playbook/skill. */
+      verify: SkillVerifySchema.optional()
     });
     MemoryTypeSchema = external_exports.enum(MEMORY_TYPES);
     MemoryFrontmatterSchema = external_exports.object({
@@ -9042,10 +9049,273 @@ var init_research_sources = __esm({
 });
 
 // packages/shared/dist/current-work.js
+var EVIDENCE_TRUST_LEVELS;
 var init_current_work = __esm({
   "packages/shared/dist/current-work.js"() {
     "use strict";
     init_constants();
+    EVIDENCE_TRUST_LEVELS = [
+      "ran_here",
+      "re_ran_by_second_session",
+      "reported_by_model",
+      "stated_by_owner"
+    ];
+  }
+});
+
+// packages/shared/dist/work-binding.js
+var WorkBindingActionSchema, CriterionProposalSchema, FactProposalSchema, WorkBindingCandidateKindSchema, WorkBindingCandidateSchema, EvidenceLineSchema, OwnerCorrectionSchema, WorkBindingSnapshotSchema;
+var init_work_binding = __esm({
+  "packages/shared/dist/work-binding.js"() {
+    "use strict";
+    init_zod();
+    init_current_work();
+    WorkBindingActionSchema = external_exports.enum([
+      "continue",
+      "switch",
+      "detach",
+      "suggest",
+      /** Freeze shared Current Work onto the thread (survives missing stop hook). */
+      "checkpoint",
+      /** Suggest completion; never toggles goal criteria. */
+      "complete_suggest",
+      /** Human-confirmed completion mark on the thread only (not goal checkbox toggle). */
+      "complete_confirm",
+      /** Human-only proposal: check a goal criterion by stable id (no write). */
+      "propose_criterion",
+      /** Human-confirmed set-once of a goal criterion by id + expected_version. */
+      "confirm_criterion",
+      /** Human-only proposal: write a durable memory fact (no write yet). */
+      "propose_fact",
+      /** Human-confirmed create/update of a memory fact from a pending proposal. */
+      "confirm_fact",
+      /**
+       * Update this viewer's assignment (next_action / role / persona) on the bound
+       * thread without changing the shared outcome.
+       */
+      "assign",
+      /** Record a dead end with a retirement condition (negative knowledge). */
+      "record_dead_end",
+      /** Evaluate dead ends against current context; retire those whose condition cleared. */
+      "evaluate_dead_ends"
+    ]);
+    CriterionProposalSchema = external_exports.object({
+      proposal_id: external_exports.string().min(1).max(80),
+      goal_id: external_exports.string().uuid(),
+      criterion_id: external_exports.string().min(1).max(120),
+      criterion_text: external_exports.string().max(1e3).optional(),
+      expected_version: external_exports.number().int().positive(),
+      checked: external_exports.literal(true).default(true),
+      note: external_exports.string().max(2e3).optional(),
+      proposed_at: external_exports.string().max(64).optional(),
+      proposed_by: external_exports.string().max(160).optional(),
+      status: external_exports.enum(["pending", "applied", "rejected"]).default("pending")
+    }).strict();
+    FactProposalSchema = external_exports.object({
+      proposal_id: external_exports.string().min(1).max(80),
+      title: external_exports.string().min(1).max(256),
+      content: external_exports.string().min(1).max(2e4),
+      scope: external_exports.enum(["project", "team", "personal"]).default("project"),
+      /** When set, confirm updates this document instead of creating one. */
+      document_id: external_exports.string().uuid().optional(),
+      /** Required with document_id for optimistic concurrency. */
+      expected_version: external_exports.number().int().positive().optional(),
+      /** Receipt refs that ground numeric claims (e.g. R7). */
+      receipt_ids: external_exports.array(external_exports.string().min(1).max(80)).max(12).optional(),
+      note: external_exports.string().max(2e3).optional(),
+      /** Derived trust stamp — receipt-backed vs model-reported prose. */
+      trust: external_exports.enum(EVIDENCE_TRUST_LEVELS).optional(),
+      proposed_at: external_exports.string().max(64).optional(),
+      proposed_by: external_exports.string().max(160).optional(),
+      status: external_exports.enum(["pending", "applied", "rejected"]).default("pending")
+    }).strict().superRefine((v, ctx) => {
+      if (v.document_id != null && v.expected_version == null) {
+        ctx.addIssue({
+          code: external_exports.ZodIssueCode.custom,
+          message: "expected_version is required when document_id is set",
+          path: ["expected_version"]
+        });
+      }
+    });
+    WorkBindingCandidateKindSchema = external_exports.enum([
+      "work_item",
+      "goal",
+      "plan",
+      "handoff",
+      "conversation",
+      "brief",
+      "flow_stage",
+      "workflow_run"
+    ]);
+    WorkBindingCandidateSchema = external_exports.object({
+      kind: WorkBindingCandidateKindSchema,
+      id: external_exports.string().min(1).max(200),
+      label: external_exports.string().min(1).max(240),
+      reason: external_exports.string().max(400).optional(),
+      project_id: external_exports.string().uuid().optional()
+    }).strict();
+    EvidenceLineSchema = external_exports.object({
+      text: external_exports.string().min(1).max(2e3),
+      trust: external_exports.enum(EVIDENCE_TRUST_LEVELS),
+      verify: external_exports.string().min(1).max(1e3),
+      receipt_id: external_exports.string().min(1).max(200).optional()
+    }).strict();
+    OwnerCorrectionSchema = external_exports.object({
+      text: external_exports.string().min(1).max(2e3),
+      by: external_exports.string().max(160).optional(),
+      at: external_exports.string().max(64).optional()
+    }).strict();
+    WorkBindingSnapshotSchema = external_exports.object({
+      work_ref: external_exports.string().max(80).optional(),
+      title: external_exports.string().max(160).optional(),
+      outcome: external_exports.string().min(1).max(4e3),
+      next_action: external_exports.string().max(2e3).optional(),
+      corrections: external_exports.array(OwnerCorrectionSchema).max(8).optional(),
+      open: external_exports.array(external_exports.string().max(1e3)).max(16).optional(),
+      evidence: external_exports.array(EvidenceLineSchema).max(12).optional(),
+      changed_since: external_exports.string().max(2e3).optional(),
+      last_verified: external_exports.string().max(2e3).optional(),
+      last_failed: external_exports.string().max(2e3).optional(),
+      assignment: external_exports.object({
+        role: external_exports.string().max(160).optional(),
+        persona_revision: external_exports.number().int().positive().optional(),
+        /** Host / LLM kind (cursor, codex, claude-code, …) for multi-agent fan-out. */
+        agent_kind: external_exports.string().min(1).max(64).optional(),
+        peers: external_exports.array(external_exports.string().max(200)).max(8).optional()
+      }).strict().optional(),
+      complete_when: external_exports.string().max(2e3).optional(),
+      /** Authorized plan attachment (plans are outside SEARCHABLE_KINDS). */
+      plan: external_exports.object({
+        id: external_exports.string().uuid(),
+        title: external_exports.string().max(240).optional(),
+        version_number: external_exports.number().int().positive(),
+        path: external_exports.string().max(400).optional(),
+        /** Heading + excerpt of the relevant section (not the whole plan). */
+        section: external_exports.string().min(1).max(2e3).optional(),
+        section_heading: external_exports.string().max(200).optional()
+      }).strict().optional(),
+      dead_ends: external_exports.array(
+        external_exports.object({
+          dead_end_id: external_exports.string().min(1).max(80),
+          description: external_exports.string().min(1).max(400),
+          while: external_exports.string().max(200).optional()
+        }).strict()
+      ).max(8).optional(),
+      status: external_exports.enum(["unbound", "pending", "ready", "changed", "unavailable"]).optional(),
+      recovery: external_exports.string().max(500).optional()
+    }).strict();
+  }
+});
+
+// packages/shared/dist/computation-receipt.js
+var RECEIPT_FRESHNESS, Sha256Schema2, ReceiptInputSchema, ReceiptMethodSchema, ReceiptCheckSchema, ReceiptResultSchema, ReceiptIdentityPartsSchema, ComputationReceiptSchema, PlaybookFitnessStampSchema;
+var init_computation_receipt = __esm({
+  "packages/shared/dist/computation-receipt.js"() {
+    "use strict";
+    init_zod();
+    init_context_engine();
+    init_current_work();
+    RECEIPT_FRESHNESS = ["fresh", "stale"];
+    Sha256Schema2 = external_exports.string().regex(/^[0-9a-f]{64}$/i, "sha256 must be 64 hex chars").transform((s) => s.toLowerCase());
+    ReceiptInputSchema = external_exports.object({
+      name: external_exports.string().min(1).max(200),
+      sha256: Sha256Schema2,
+      note: external_exports.string().max(400).optional()
+    }).strict();
+    ReceiptMethodSchema = external_exports.object({
+      name: external_exports.string().min(1).max(200),
+      version: external_exports.string().min(1).max(80).optional(),
+      script_sha256: Sha256Schema2.optional()
+    }).strict();
+    ReceiptCheckSchema = external_exports.object({
+      /** Exact host command or tool call to re-check — not a description. */
+      command: external_exports.string().min(1).max(1e3),
+      /** Numeric tolerance for re-run agreement when applicable. */
+      tolerance: external_exports.number().finite().nonnegative().optional(),
+      /** Freeform expected predicate the host evaluates (e.g. "exit 0"). */
+      expect: external_exports.string().max(400).optional()
+    }).strict();
+    ReceiptResultSchema = external_exports.object({
+      /** Primary scalar or short summary copied into evidence text. */
+      summary: external_exports.string().min(1).max(2e3),
+      /** Structured numbers/fields — never retyped by a model into prose. */
+      values: external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).optional()
+    }).strict();
+    ReceiptIdentityPartsSchema = external_exports.object({
+      method: ReceiptMethodSchema,
+      inputs: external_exports.array(ReceiptInputSchema).max(32),
+      /** Mandatory for regressions: exclusions and analyst choices are first-class. */
+      choices: external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).default({}),
+      environment: external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).default({})
+    }).strict();
+    ComputationReceiptSchema = external_exports.object({
+      /** Short human id shown in headers (e.g. R7). */
+      receipt_ref: external_exports.string().min(1).max(40),
+      question: external_exports.string().min(1).max(1e3),
+      method: ReceiptMethodSchema,
+      inputs: external_exports.array(ReceiptInputSchema).max(32),
+      choices: external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).default({}),
+      environment: external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).default({}),
+      result: ReceiptResultSchema,
+      check: ReceiptCheckSchema,
+      trust: external_exports.enum(EVIDENCE_TRUST_LEVELS),
+      freshness: external_exports.enum(RECEIPT_FRESHNESS).default("fresh"),
+      /** Hash of method + inputs + choices + environment. Same hash → reuse. */
+      identity_hash: Sha256Schema2,
+      /** Optional parent for surgical DAG invalidation (later). */
+      parent_receipt_ref: external_exports.string().min(1).max(40).optional(),
+      stale_reason: external_exports.string().max(500).optional()
+    }).strict();
+    PlaybookFitnessStampSchema = external_exports.object({
+      playbook: external_exports.string().min(1).max(200),
+      model: external_exports.string().max(128).nullable(),
+      good: external_exports.number().int().nonnegative(),
+      bad: external_exports.number().int().nonnegative(),
+      verdict: external_exports.enum(["promote", "demote", "hold"]),
+      updated_at: external_exports.string().min(1).max(64),
+      source: external_exports.literal("computation_receipts")
+    }).strict();
+  }
+});
+
+// packages/shared/dist/dead-end.js
+var DeadEndConditionOpSchema, DeadEndConditionSchema, DeadEndStatusSchema, DeadEndSchema;
+var init_dead_end = __esm({
+  "packages/shared/dist/dead-end.js"() {
+    "use strict";
+    init_zod();
+    DeadEndConditionOpSchema = external_exports.enum([
+      "lt",
+      "lte",
+      "eq",
+      "neq",
+      "gt",
+      "gte"
+    ]);
+    DeadEndConditionSchema = external_exports.object({
+      /** Context field name, e.g. "build" or "fixture". */
+      field: external_exports.string().min(1).max(120).optional(),
+      op: DeadEndConditionOpSchema.optional(),
+      value: external_exports.union([external_exports.string().max(400), external_exports.number().finite(), external_exports.boolean()]).optional(),
+      /** Absolute wall-clock expiry. Independent of field/op/value. */
+      until_date: external_exports.string().datetime({ offset: true }).optional()
+    }).strict().refine(
+      (c) => c.field != null && c.op != null && c.value !== void 0 || c.until_date != null,
+      { message: "condition needs field+op+value and/or until_date" }
+    );
+    DeadEndStatusSchema = external_exports.enum(["active", "retired"]);
+    DeadEndSchema = external_exports.object({
+      dead_end_id: external_exports.string().min(1).max(80),
+      /** What not to retry — freeform, but precise enough for a successor. */
+      description: external_exports.string().min(1).max(2e3),
+      condition: DeadEndConditionSchema,
+      status: DeadEndStatusSchema.default("active"),
+      created_at: external_exports.string().max(64).optional(),
+      created_by: external_exports.string().max(160).optional(),
+      retired_at: external_exports.string().max(64).optional(),
+      /** Optional evidence / receipt that produced this dead end. */
+      evidence: external_exports.string().max(1e3).optional()
+    }).strict();
   }
 });
 
@@ -9058,9 +9328,9 @@ function isReferenceOnlyTurn(task) {
 }
 function needsSessionRecall(task) {
   const text2 = task.trim();
-  return isReferenceOnlyTurn(text2) || FOLLOW_UP_STATUS.test(text2) || FOLLOW_UP_ALL.test(text2) || FOLLOW_UP_IF_OPEN.test(text2) || FOLLOW_UP_STOPPED.test(text2);
+  return isReferenceOnlyTurn(text2) || FOLLOW_UP_STATUS.test(text2) || FOLLOW_UP_ALL.test(text2) || FOLLOW_UP_IF_OPEN.test(text2) || FOLLOW_UP_STOPPED.test(text2) || FOLLOW_UP_CONTINUATION.test(text2);
 }
-var STATUS_REQUEST, FOLLOW_UP_STATUS, FOLLOW_UP_ALL, FOLLOW_UP_IF_OPEN, FOLLOW_UP_STOPPED, REFERENCE_ONLY_TURN_PATTERNS;
+var STATUS_REQUEST, FOLLOW_UP_STATUS, FOLLOW_UP_ALL, FOLLOW_UP_IF_OPEN, FOLLOW_UP_STOPPED, FOLLOW_UP_CONTINUATION, REFERENCE_ONLY_TURN_PATTERNS;
 var init_owner_turns = __esm({
   "packages/shared/dist/owner-turns.js"() {
     "use strict";
@@ -9069,6 +9339,7 @@ var init_owner_turns = __esm({
     FOLLOW_UP_ALL = /^(?:(?:yes|ok|okay)[,;:]?\s+)?(?:please\s+)?(?:continue|proceed)(?:\s+with)?\s+all(?:\s+of\s+(?:it|this|that|them))?(?:\s+please)?[?.!]*$/i;
     FOLLOW_UP_IF_OPEN = /^if (?:it(?: is|['’]?s)|it remains) (?:still )?open,? (?:then )?(?:please )?(?:continue|keep going|proceed)(?: please)?[?.!]*$/i;
     FOLLOW_UP_STOPPED = /^why (?:did you (?:stop|pause)|have you (?:stopped|paused))(?: (?:if|when|while) (?:it|they|the (?:task|work|incident|issues?)) (?:is|are|remains?) (?:still )?open)?[?.!]*$/i;
+    FOLLOW_UP_CONTINUATION = /^(?:(?:yes|ok|okay)[,;:]?\s+)?(?:please\s+)?keep\s+(?:testing|working|fixing|checking|investigating|verifying)(?:\s+(?:on\s+)?(?:it|that|this|them|the\s+[\p{L}\p{N}-]{1,32}))?(?:\s+please)?[?.!]*$/iu;
     REFERENCE_ONLY_TURN_PATTERNS = [
       /^\s*(?:(?:yes|ok|okay)[,;:]?\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?resume(?:\s+please)?\s*[?.!]*$/i,
       /^\s*(yes|no|yeah|yep|nope|ok|okay|sure|right|sounds good|got it)\s*[?.!]*$/i,
@@ -9091,9 +9362,22 @@ function renderOwnerCorrections(quotes) {
 function sessionCorrectionsFit(quotes) {
   return quotes.length <= MAX_CORRECTION_SOURCES && renderOwnerCorrections(quotes).length <= OWNER_CORRECTIONS_MAX_CHARS;
 }
+function isDeferralClause(clause) {
+  const text2 = clause.trim();
+  if (!text2 || text2.length > 240 || /[\r\n\u2028\u2029"'`\x60<>:;?？]/.test(text2) || redactSecretShapes(text2).changed) {
+    return false;
+  }
+  const match = DEFERRAL_FOR_NOW.exec(text2) ?? DEFERRAL_CARE.exec(text2);
+  const target = match?.groups?.target?.trim();
+  return Boolean(target && !DEFERRAL_TARGET_DISALLOWED.test(target));
+}
 function isRestrictionBody(message) {
-  if (message.length > 240 || /[\r\n\u2028\u2029]/.test(message)) return false;
-  return message.split(/(?<=[.!]) +/).every((part) => RESTRICTION.test(part));
+  if (message.length > 240 || /[\r\n\u2028\u2029;]/.test(message)) return false;
+  if (RESTRICTION.test(message) || isDeferralClause(message)) return true;
+  if (message.split(/(?<=[.!]) +/).every((part) => RESTRICTION.test(part) || isDeferralClause(part))) {
+    return true;
+  }
+  return message.split(/(?<=[.!]) +|,\s+/).every((part) => RESTRICTION.test(part) || isDeferralClause(part));
 }
 function isWholeConstraint(message) {
   if (isRestrictionBody(message)) return true;
@@ -9102,7 +9386,21 @@ function isWholeConstraint(message) {
   return !!label && label[1].toLowerCase().startsWith("correction") && isRestrictionBody(message.slice(label[0].length)) && !redactSecretShapes(message).changed;
 }
 function isConstrainedReferenceTurn(message) {
-  const clauses = message.trim().split(/(?<=[.!?])\s+/);
+  const trimmed = message.trim();
+  if (!trimmed || /;/.test(trimmed)) return false;
+  const sentences = trimmed.split(/(?<=[.!?])\s+/);
+  const clauses = sentences.flatMap(
+    (sentence) => isWholeConstraint(sentence) || needsSessionRecall(sentence) ? [sentence] : sentence.split(/,\s+/)
+  );
+  if (clauses.length === 1 && !/[\r\n\u2028\u2029]/.test(trimmed)) {
+    for (const gap of trimmed.matchAll(/\s+/g)) {
+      const idx = gap.index ?? -1;
+      if (idx <= 0) continue;
+      const head = trimmed.slice(0, idx);
+      const tail = trimmed.slice(idx + gap[0].length);
+      if (isDeferralClause(head) && needsSessionRecall(tail)) return true;
+    }
+  }
   let constraint = false, reference = false;
   for (const clause of clauses) {
     if (isWholeConstraint(clause)) constraint = true;
@@ -9171,7 +9469,7 @@ function conversationEvidence(message) {
 function containsConversationEvidence(message) {
   return conversationEvidence(message).present;
 }
-var SourceHash, QuoteSource, Correction, PENDING_OWNER_TEXT_MAX, MAX_CORRECTION_SOURCES, SessionContextSchema, SESSION_CAPTURE_MESSAGE_MAX_CHARS, SESSION_CAPTURE_REQUEST_MAX_BYTES, SessionContextCaptureRequestSchema, SessionContextProposalSchema, OWNER_LABEL, WITHDRAW_CORRECTION, RESTRICTION, SPEAKER, PLAN, REPORTED, REFERENCE_TAG;
+var SourceHash, QuoteSource, Correction, PENDING_OWNER_TEXT_MAX, MAX_CORRECTION_SOURCES, SessionContextSchema, SESSION_CAPTURE_MESSAGE_MAX_CHARS, SESSION_CAPTURE_REQUEST_MAX_BYTES, SessionContextCaptureRequestSchema, SessionContextProposalSchema, OWNER_LABEL, WITHDRAW_CORRECTION, RESTRICTION, DEFERRAL_TARGET_DISALLOWED, DEFERRAL_FOR_NOW, DEFERRAL_CARE, SPEAKER, PLAN, REPORTED, REFERENCE_TAG;
 var init_session_context = __esm({
   "packages/shared/dist/session-context.js"() {
     "use strict";
@@ -9228,7 +9526,10 @@ var init_session_context = __esm({
     }).strict();
     OWNER_LABEL = /^(objective|new objective|correction(?: for [\p{L}\p{N}_.#-]{1,64})?): +/iu;
     WITHDRAW_CORRECTION = /^(?:withdraw|retract) (?:the )?correction:[ \t]*/i;
-    RESTRICTION = /^(?:no (?:deploy(?:s|ments?)?|builds?|edits?|(?:production )?writes?|changes?|releases?|merges?|push(?:es)?|deletions?|deletes?|commits?|sends?|emails?|tools?|estimates?|lookups?|searches|actions?|rounding|guesses|projections?|forecasts?|approximations?|tools(?:, edits,?)? (?:and|or) (?:edits|actions|lookups|searches))|(?:do not|don['’]t) (?:use tools|edit|estimate|search|look anything up)|(?:read|analysis|review)[ -]only)[!.]?$/i;
+    RESTRICTION = /^(?:no (?:deploy(?:s|ments?)?|builds?|edits?|(?:production )?writes?|changes?|releases?|merges?|push(?:es)?|deletions?|deletes?|commits?|sends?|emails?|tools?|estimates?|lookups?|searches|actions?|github actions|ci|rounding|guesses|projections?|forecasts?|approximations?|tools(?:, edits,?)? (?:and|or) (?:edits|actions|lookups|searches))|(?:do not|don['’]t|never) (?:use tools|edit|estimate|search|look anything up|(?:use|run|trigger|dispatch) (?:github actions|ci)|(?:ask for|request) (?:credentials?|passwords?|tokens?|secrets?))|manual (?:deploys?|deployments?|releases?) only|(?:just )?do (?:it|that|this|deploys?|deployments?|releases?) manually(?: for now)?|(?:read|analysis|review)[ -]only)[!.]?$/i;
+    DEFERRAL_TARGET_DISALLOWED = /\b(?:if|unless|except|until|when|while|because|instead|and|or|but|implement|build|fix|review|deploy|ship|merge|create|delete|write|edit|update|change|audit|migrate|refactor|cancel|stop)\b/i;
+    DEFERRAL_FOR_NOW = /^(?:(?:please|just)\s+)?(?:ignore|skip|defer|leave|drop|pause|forget)\s+(?<target>(?:it|that|this|them|those)|(?:the\s+)?[\p{L}\p{N}][\p{L}\p{N}._-]{0,31}(?:\s+[\p{L}\p{N}][\p{L}\p{N}._-]{0,31}){0,3})\s+for now[!.]?$/iu;
+    DEFERRAL_CARE = /^(?:(?:please|just)\s+)?(?:never\s?mind|(?:do not|don['’]?t)\s+worry about|(?:i\s+)?(?:do not|don['’]?t)\s+care about)\s+(?<target>(?:it|that|this|them|those)|(?:the\s+)?[\p{L}\p{N}][\p{L}\p{N}._-]{0,31}(?:\s+[\p{L}\p{N}][\p{L}\p{N}._-]{0,31}){0,3})(?:\s+for now)?[!.]?$/iu;
     SPEAKER = /^[*_]{0,2}(assistant|agent|claude|codex|chatgpt|system|developer|tool|user|human|owner|you)[*_]{0,2}\s*[:：]/i;
     PLAN = /\bI(?:['’]ll| will|(?:['’]m| am) (?:now )?(?:going to|moving|checking|reviewing|looking|implementing|updating|adding|running|testing|changing|fixing|switching|using|building|tracing))\b/i;
     REPORTED = /\b(?:assistant|agent|claude|codex|chatgpt|you)\s+(?:said|wrote|replied|responded|answered)\b/i;
@@ -9336,6 +9637,7 @@ var init_skill_frontmatter = __esm({
     "use strict";
     init_safe_frontmatter();
     init_schemas();
+    init_context_engine();
   }
 });
 
@@ -25969,6 +26271,18 @@ var init_capture_candidates = __esm({
   }
 });
 
+// packages/shared/dist/recall-cues.js
+var COMMON;
+var init_recall_cues = __esm({
+  "packages/shared/dist/recall-cues.js"() {
+    "use strict";
+    init_redact();
+    COMMON = new Set(
+      "about also anything because been before being could does doing done dont even every from give going have help here into just know like look make many more most much need needs only other over please really same should show some something still sure take tell than thank that them then there these they thing think this those want well were what when where which will with work would your".split(" ")
+    );
+  }
+});
+
 // packages/shared/dist/index.js
 var init_dist = __esm({
   "packages/shared/dist/index.js"() {
@@ -26001,6 +26315,9 @@ var init_dist = __esm({
     init_recall_eligibility();
     init_research_sources();
     init_current_work();
+    init_work_binding();
+    init_computation_receipt();
+    init_dead_end();
     init_conversation_context();
     init_session_context();
     init_authority();
@@ -26088,6 +26405,7 @@ var init_dist = __esm({
     init_persona_evidence_files();
     init_project_screen_inventory();
     init_capture_candidates();
+    init_recall_cues();
   }
 });
 
@@ -28233,7 +28551,7 @@ function agentDevice() {
 var cachedAgentVersion = null;
 function agentVersion() {
   if (cachedAgentVersion) return cachedAgentVersion;
-  cachedAgentVersion = "0.3.80";
+  cachedAgentVersion = "0.3.82";
   return cachedAgentVersion;
 }
 function agentCapabilities() {
@@ -30296,7 +30614,7 @@ var PLUGIN_RUNTIME_TIMEOUT_MS = 150;
 var VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$/;
 var HOSTS3 = /* @__PURE__ */ new Set(["cursor", "antigravity", "codex", "claude-code", "windsurf", "vscode"]);
 function ownVersion() {
-  const version2 = "0.3.80";
+  const version2 = "0.3.82";
   return typeof version2 === "string" && VERSION.test(version2) ? version2 : null;
 }
 async function reportPluginRuntime(report) {

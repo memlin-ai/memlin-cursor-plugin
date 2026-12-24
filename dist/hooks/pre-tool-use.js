@@ -453,8 +453,8 @@ var init_parseUtil = __esm({
     init_errors();
     init_en();
     makeIssue = (params) => {
-      const { data, path: path26, errorMaps, issueData } = params;
-      const fullPath = [...path26, ...issueData.path || []];
+      const { data, path: path27, errorMaps, issueData } = params;
+      const fullPath = [...path27, ...issueData.path || []];
       const fullIssue = {
         ...issueData,
         path: fullPath
@@ -762,11 +762,11 @@ var init_types = __esm({
     init_parseUtil();
     init_util();
     ParseInputLazyPath = class {
-      constructor(parent, value, path26, key) {
+      constructor(parent, value, path27, key) {
         this._cachedPath = [];
         this.parent = parent;
         this.data = value;
-        this._path = path26;
+        this._path = path27;
         this._key = key;
       }
       get path() {
@@ -4312,7 +4312,7 @@ var init_constants = __esm({
 });
 
 // packages/shared/dist/schemas.js
-var UUID, DocumentKindSchema, DocumentScopeSchema, DocumentStatusSchema, AgentKindSchema, MemberRoleSchema, AccountTierSchema, SkillFrontmatterSchema, MemoryTypeSchema, MemoryFrontmatterSchema, GoalFrontmatterSchema, WriteDocumentInputSchema, DocumentPatchSchema;
+var UUID, DocumentKindSchema, DocumentScopeSchema, DocumentStatusSchema, AgentKindSchema, MemberRoleSchema, AccountTierSchema, SkillVerifySchema, SkillFrontmatterSchema, MemoryTypeSchema, MemoryFrontmatterSchema, GoalFrontmatterSchema, WriteDocumentInputSchema, DocumentPatchSchema;
 var init_schemas = __esm({
   "packages/shared/dist/schemas.js"() {
     "use strict";
@@ -4325,6 +4325,11 @@ var init_schemas = __esm({
     AgentKindSchema = external_exports.enum(AGENT_KINDS);
     MemberRoleSchema = external_exports.enum(MEMBER_ROLES);
     AccountTierSchema = external_exports.enum(ACCOUNT_TIERS);
+    SkillVerifySchema = external_exports.object({
+      command: external_exports.string().min(1).max(1e3),
+      tolerance: external_exports.number().finite().nonnegative().optional(),
+      expect: external_exports.string().max(400).optional()
+    }).strict();
     SkillFrontmatterSchema = external_exports.object({
       name: external_exports.string().min(1).max(64),
       description: external_exports.string().min(10).max(1024),
@@ -4333,7 +4338,9 @@ var init_schemas = __esm({
       "target-agents": external_exports.array(external_exports.string()).optional(),
       "component-links": external_exports.array(external_exports.string()).optional(),
       examples: external_exports.array(external_exports.any()).optional(),
-      "anti-examples": external_exports.array(external_exports.any()).optional()
+      "anti-examples": external_exports.array(external_exports.any()).optional(),
+      /** Slice 2b: host verify command for this playbook/skill. */
+      verify: SkillVerifySchema.optional()
     });
     MemoryTypeSchema = external_exports.enum(MEMORY_TYPES);
     MemoryFrontmatterSchema = external_exports.object({
@@ -4559,19 +4566,19 @@ var init_context_engine = __esm({
           location: `linked_contexts.${index}`
         }))
       ];
-      references.forEach(({ ref, path: path26, location }) => {
+      references.forEach(({ ref, path: path27, location }) => {
         const identity = contextReferenceIdentityKey(ref);
         const prior = seen.get(identity);
         if (prior && prior.revision !== ref.revision) {
           ctx.addIssue({
             code: external_exports.ZodIssueCode.custom,
-            path: path26,
+            path: path27,
             message: `context ${identity} has conflicting revisions in ${prior.location} and ${location}`
           });
         } else if (prior && location.startsWith("linked_contexts.")) {
           ctx.addIssue({
             code: external_exports.ZodIssueCode.custom,
-            path: path26,
+            path: path27,
             message: `duplicate linked context ${identity}`
           });
         }
@@ -4885,11 +4892,11 @@ var init_context_engine = __esm({
             path: ["coverage", coverageIndex, "omitted_contexts", index, "context_ref"]
           }))
         ];
-        for (const { ref, path: path26 } of references) {
+        for (const { ref, path: path27 } of references) {
           if (!contextKeys.has(contextReferenceKey(ref))) {
             ctx.addIssue({
               code: external_exports.ZodIssueCode.custom,
-              path: path26,
+              path: path27,
               message: "provider coverage is outside the exact manifest contexts"
             });
           }
@@ -8410,7 +8417,7 @@ var require_parse = __commonJS({
 var require_gray_matter = __commonJS({
   "node_modules/.pnpm/gray-matter@4.0.3/node_modules/gray-matter/index.js"(exports2, module2) {
     "use strict";
-    var fs14 = __require("fs");
+    var fs15 = __require("fs");
     var sections = require_section_matter();
     var defaults = require_defaults();
     var stringify = require_stringify();
@@ -8494,7 +8501,7 @@ var require_gray_matter = __commonJS({
       return stringify(file2, data, options2);
     };
     matter3.read = function(filepath, options2) {
-      const str2 = fs14.readFileSync(filepath, "utf8");
+      const str2 = fs15.readFileSync(filepath, "utf8");
       const file2 = matter3(str2, options2);
       file2.path = filepath;
       return file2;
@@ -9356,10 +9363,273 @@ var init_research_sources = __esm({
 });
 
 // packages/shared/dist/current-work.js
+var EVIDENCE_TRUST_LEVELS;
 var init_current_work = __esm({
   "packages/shared/dist/current-work.js"() {
     "use strict";
     init_constants();
+    EVIDENCE_TRUST_LEVELS = [
+      "ran_here",
+      "re_ran_by_second_session",
+      "reported_by_model",
+      "stated_by_owner"
+    ];
+  }
+});
+
+// packages/shared/dist/work-binding.js
+var WorkBindingActionSchema, CriterionProposalSchema, FactProposalSchema, WorkBindingCandidateKindSchema, WorkBindingCandidateSchema, EvidenceLineSchema, OwnerCorrectionSchema, WorkBindingSnapshotSchema;
+var init_work_binding = __esm({
+  "packages/shared/dist/work-binding.js"() {
+    "use strict";
+    init_zod();
+    init_current_work();
+    WorkBindingActionSchema = external_exports.enum([
+      "continue",
+      "switch",
+      "detach",
+      "suggest",
+      /** Freeze shared Current Work onto the thread (survives missing stop hook). */
+      "checkpoint",
+      /** Suggest completion; never toggles goal criteria. */
+      "complete_suggest",
+      /** Human-confirmed completion mark on the thread only (not goal checkbox toggle). */
+      "complete_confirm",
+      /** Human-only proposal: check a goal criterion by stable id (no write). */
+      "propose_criterion",
+      /** Human-confirmed set-once of a goal criterion by id + expected_version. */
+      "confirm_criterion",
+      /** Human-only proposal: write a durable memory fact (no write yet). */
+      "propose_fact",
+      /** Human-confirmed create/update of a memory fact from a pending proposal. */
+      "confirm_fact",
+      /**
+       * Update this viewer's assignment (next_action / role / persona) on the bound
+       * thread without changing the shared outcome.
+       */
+      "assign",
+      /** Record a dead end with a retirement condition (negative knowledge). */
+      "record_dead_end",
+      /** Evaluate dead ends against current context; retire those whose condition cleared. */
+      "evaluate_dead_ends"
+    ]);
+    CriterionProposalSchema = external_exports.object({
+      proposal_id: external_exports.string().min(1).max(80),
+      goal_id: external_exports.string().uuid(),
+      criterion_id: external_exports.string().min(1).max(120),
+      criterion_text: external_exports.string().max(1e3).optional(),
+      expected_version: external_exports.number().int().positive(),
+      checked: external_exports.literal(true).default(true),
+      note: external_exports.string().max(2e3).optional(),
+      proposed_at: external_exports.string().max(64).optional(),
+      proposed_by: external_exports.string().max(160).optional(),
+      status: external_exports.enum(["pending", "applied", "rejected"]).default("pending")
+    }).strict();
+    FactProposalSchema = external_exports.object({
+      proposal_id: external_exports.string().min(1).max(80),
+      title: external_exports.string().min(1).max(256),
+      content: external_exports.string().min(1).max(2e4),
+      scope: external_exports.enum(["project", "team", "personal"]).default("project"),
+      /** When set, confirm updates this document instead of creating one. */
+      document_id: external_exports.string().uuid().optional(),
+      /** Required with document_id for optimistic concurrency. */
+      expected_version: external_exports.number().int().positive().optional(),
+      /** Receipt refs that ground numeric claims (e.g. R7). */
+      receipt_ids: external_exports.array(external_exports.string().min(1).max(80)).max(12).optional(),
+      note: external_exports.string().max(2e3).optional(),
+      /** Derived trust stamp — receipt-backed vs model-reported prose. */
+      trust: external_exports.enum(EVIDENCE_TRUST_LEVELS).optional(),
+      proposed_at: external_exports.string().max(64).optional(),
+      proposed_by: external_exports.string().max(160).optional(),
+      status: external_exports.enum(["pending", "applied", "rejected"]).default("pending")
+    }).strict().superRefine((v, ctx) => {
+      if (v.document_id != null && v.expected_version == null) {
+        ctx.addIssue({
+          code: external_exports.ZodIssueCode.custom,
+          message: "expected_version is required when document_id is set",
+          path: ["expected_version"]
+        });
+      }
+    });
+    WorkBindingCandidateKindSchema = external_exports.enum([
+      "work_item",
+      "goal",
+      "plan",
+      "handoff",
+      "conversation",
+      "brief",
+      "flow_stage",
+      "workflow_run"
+    ]);
+    WorkBindingCandidateSchema = external_exports.object({
+      kind: WorkBindingCandidateKindSchema,
+      id: external_exports.string().min(1).max(200),
+      label: external_exports.string().min(1).max(240),
+      reason: external_exports.string().max(400).optional(),
+      project_id: external_exports.string().uuid().optional()
+    }).strict();
+    EvidenceLineSchema = external_exports.object({
+      text: external_exports.string().min(1).max(2e3),
+      trust: external_exports.enum(EVIDENCE_TRUST_LEVELS),
+      verify: external_exports.string().min(1).max(1e3),
+      receipt_id: external_exports.string().min(1).max(200).optional()
+    }).strict();
+    OwnerCorrectionSchema = external_exports.object({
+      text: external_exports.string().min(1).max(2e3),
+      by: external_exports.string().max(160).optional(),
+      at: external_exports.string().max(64).optional()
+    }).strict();
+    WorkBindingSnapshotSchema = external_exports.object({
+      work_ref: external_exports.string().max(80).optional(),
+      title: external_exports.string().max(160).optional(),
+      outcome: external_exports.string().min(1).max(4e3),
+      next_action: external_exports.string().max(2e3).optional(),
+      corrections: external_exports.array(OwnerCorrectionSchema).max(8).optional(),
+      open: external_exports.array(external_exports.string().max(1e3)).max(16).optional(),
+      evidence: external_exports.array(EvidenceLineSchema).max(12).optional(),
+      changed_since: external_exports.string().max(2e3).optional(),
+      last_verified: external_exports.string().max(2e3).optional(),
+      last_failed: external_exports.string().max(2e3).optional(),
+      assignment: external_exports.object({
+        role: external_exports.string().max(160).optional(),
+        persona_revision: external_exports.number().int().positive().optional(),
+        /** Host / LLM kind (cursor, codex, claude-code, …) for multi-agent fan-out. */
+        agent_kind: external_exports.string().min(1).max(64).optional(),
+        peers: external_exports.array(external_exports.string().max(200)).max(8).optional()
+      }).strict().optional(),
+      complete_when: external_exports.string().max(2e3).optional(),
+      /** Authorized plan attachment (plans are outside SEARCHABLE_KINDS). */
+      plan: external_exports.object({
+        id: external_exports.string().uuid(),
+        title: external_exports.string().max(240).optional(),
+        version_number: external_exports.number().int().positive(),
+        path: external_exports.string().max(400).optional(),
+        /** Heading + excerpt of the relevant section (not the whole plan). */
+        section: external_exports.string().min(1).max(2e3).optional(),
+        section_heading: external_exports.string().max(200).optional()
+      }).strict().optional(),
+      dead_ends: external_exports.array(
+        external_exports.object({
+          dead_end_id: external_exports.string().min(1).max(80),
+          description: external_exports.string().min(1).max(400),
+          while: external_exports.string().max(200).optional()
+        }).strict()
+      ).max(8).optional(),
+      status: external_exports.enum(["unbound", "pending", "ready", "changed", "unavailable"]).optional(),
+      recovery: external_exports.string().max(500).optional()
+    }).strict();
+  }
+});
+
+// packages/shared/dist/computation-receipt.js
+var RECEIPT_FRESHNESS, Sha256Schema2, ReceiptInputSchema, ReceiptMethodSchema, ReceiptCheckSchema, ReceiptResultSchema, ReceiptIdentityPartsSchema, ComputationReceiptSchema, PlaybookFitnessStampSchema;
+var init_computation_receipt = __esm({
+  "packages/shared/dist/computation-receipt.js"() {
+    "use strict";
+    init_zod();
+    init_context_engine();
+    init_current_work();
+    RECEIPT_FRESHNESS = ["fresh", "stale"];
+    Sha256Schema2 = external_exports.string().regex(/^[0-9a-f]{64}$/i, "sha256 must be 64 hex chars").transform((s) => s.toLowerCase());
+    ReceiptInputSchema = external_exports.object({
+      name: external_exports.string().min(1).max(200),
+      sha256: Sha256Schema2,
+      note: external_exports.string().max(400).optional()
+    }).strict();
+    ReceiptMethodSchema = external_exports.object({
+      name: external_exports.string().min(1).max(200),
+      version: external_exports.string().min(1).max(80).optional(),
+      script_sha256: Sha256Schema2.optional()
+    }).strict();
+    ReceiptCheckSchema = external_exports.object({
+      /** Exact host command or tool call to re-check — not a description. */
+      command: external_exports.string().min(1).max(1e3),
+      /** Numeric tolerance for re-run agreement when applicable. */
+      tolerance: external_exports.number().finite().nonnegative().optional(),
+      /** Freeform expected predicate the host evaluates (e.g. "exit 0"). */
+      expect: external_exports.string().max(400).optional()
+    }).strict();
+    ReceiptResultSchema = external_exports.object({
+      /** Primary scalar or short summary copied into evidence text. */
+      summary: external_exports.string().min(1).max(2e3),
+      /** Structured numbers/fields — never retyped by a model into prose. */
+      values: external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).optional()
+    }).strict();
+    ReceiptIdentityPartsSchema = external_exports.object({
+      method: ReceiptMethodSchema,
+      inputs: external_exports.array(ReceiptInputSchema).max(32),
+      /** Mandatory for regressions: exclusions and analyst choices are first-class. */
+      choices: external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).default({}),
+      environment: external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).default({})
+    }).strict();
+    ComputationReceiptSchema = external_exports.object({
+      /** Short human id shown in headers (e.g. R7). */
+      receipt_ref: external_exports.string().min(1).max(40),
+      question: external_exports.string().min(1).max(1e3),
+      method: ReceiptMethodSchema,
+      inputs: external_exports.array(ReceiptInputSchema).max(32),
+      choices: external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).default({}),
+      environment: external_exports.record(external_exports.string(), external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()])).default({}),
+      result: ReceiptResultSchema,
+      check: ReceiptCheckSchema,
+      trust: external_exports.enum(EVIDENCE_TRUST_LEVELS),
+      freshness: external_exports.enum(RECEIPT_FRESHNESS).default("fresh"),
+      /** Hash of method + inputs + choices + environment. Same hash → reuse. */
+      identity_hash: Sha256Schema2,
+      /** Optional parent for surgical DAG invalidation (later). */
+      parent_receipt_ref: external_exports.string().min(1).max(40).optional(),
+      stale_reason: external_exports.string().max(500).optional()
+    }).strict();
+    PlaybookFitnessStampSchema = external_exports.object({
+      playbook: external_exports.string().min(1).max(200),
+      model: external_exports.string().max(128).nullable(),
+      good: external_exports.number().int().nonnegative(),
+      bad: external_exports.number().int().nonnegative(),
+      verdict: external_exports.enum(["promote", "demote", "hold"]),
+      updated_at: external_exports.string().min(1).max(64),
+      source: external_exports.literal("computation_receipts")
+    }).strict();
+  }
+});
+
+// packages/shared/dist/dead-end.js
+var DeadEndConditionOpSchema, DeadEndConditionSchema, DeadEndStatusSchema, DeadEndSchema;
+var init_dead_end = __esm({
+  "packages/shared/dist/dead-end.js"() {
+    "use strict";
+    init_zod();
+    DeadEndConditionOpSchema = external_exports.enum([
+      "lt",
+      "lte",
+      "eq",
+      "neq",
+      "gt",
+      "gte"
+    ]);
+    DeadEndConditionSchema = external_exports.object({
+      /** Context field name, e.g. "build" or "fixture". */
+      field: external_exports.string().min(1).max(120).optional(),
+      op: DeadEndConditionOpSchema.optional(),
+      value: external_exports.union([external_exports.string().max(400), external_exports.number().finite(), external_exports.boolean()]).optional(),
+      /** Absolute wall-clock expiry. Independent of field/op/value. */
+      until_date: external_exports.string().datetime({ offset: true }).optional()
+    }).strict().refine(
+      (c) => c.field != null && c.op != null && c.value !== void 0 || c.until_date != null,
+      { message: "condition needs field+op+value and/or until_date" }
+    );
+    DeadEndStatusSchema = external_exports.enum(["active", "retired"]);
+    DeadEndSchema = external_exports.object({
+      dead_end_id: external_exports.string().min(1).max(80),
+      /** What not to retry — freeform, but precise enough for a successor. */
+      description: external_exports.string().min(1).max(2e3),
+      condition: DeadEndConditionSchema,
+      status: DeadEndStatusSchema.default("active"),
+      created_at: external_exports.string().max(64).optional(),
+      created_by: external_exports.string().max(160).optional(),
+      retired_at: external_exports.string().max(64).optional(),
+      /** Optional evidence / receipt that produced this dead end. */
+      evidence: external_exports.string().max(1e3).optional()
+    }).strict();
   }
 });
 
@@ -9372,9 +9642,9 @@ function isReferenceOnlyTurn(task) {
 }
 function needsSessionRecall(task) {
   const text2 = task.trim();
-  return isReferenceOnlyTurn(text2) || FOLLOW_UP_STATUS.test(text2) || FOLLOW_UP_ALL.test(text2) || FOLLOW_UP_IF_OPEN.test(text2) || FOLLOW_UP_STOPPED.test(text2);
+  return isReferenceOnlyTurn(text2) || FOLLOW_UP_STATUS.test(text2) || FOLLOW_UP_ALL.test(text2) || FOLLOW_UP_IF_OPEN.test(text2) || FOLLOW_UP_STOPPED.test(text2) || FOLLOW_UP_CONTINUATION.test(text2);
 }
-var STATUS_REQUEST, FOLLOW_UP_STATUS, FOLLOW_UP_ALL, FOLLOW_UP_IF_OPEN, FOLLOW_UP_STOPPED, REFERENCE_ONLY_TURN_PATTERNS;
+var STATUS_REQUEST, FOLLOW_UP_STATUS, FOLLOW_UP_ALL, FOLLOW_UP_IF_OPEN, FOLLOW_UP_STOPPED, FOLLOW_UP_CONTINUATION, REFERENCE_ONLY_TURN_PATTERNS;
 var init_owner_turns = __esm({
   "packages/shared/dist/owner-turns.js"() {
     "use strict";
@@ -9383,6 +9653,7 @@ var init_owner_turns = __esm({
     FOLLOW_UP_ALL = /^(?:(?:yes|ok|okay)[,;:]?\s+)?(?:please\s+)?(?:continue|proceed)(?:\s+with)?\s+all(?:\s+of\s+(?:it|this|that|them))?(?:\s+please)?[?.!]*$/i;
     FOLLOW_UP_IF_OPEN = /^if (?:it(?: is|['’]?s)|it remains) (?:still )?open,? (?:then )?(?:please )?(?:continue|keep going|proceed)(?: please)?[?.!]*$/i;
     FOLLOW_UP_STOPPED = /^why (?:did you (?:stop|pause)|have you (?:stopped|paused))(?: (?:if|when|while) (?:it|they|the (?:task|work|incident|issues?)) (?:is|are|remains?) (?:still )?open)?[?.!]*$/i;
+    FOLLOW_UP_CONTINUATION = /^(?:(?:yes|ok|okay)[,;:]?\s+)?(?:please\s+)?keep\s+(?:testing|working|fixing|checking|investigating|verifying)(?:\s+(?:on\s+)?(?:it|that|this|them|the\s+[\p{L}\p{N}-]{1,32}))?(?:\s+please)?[?.!]*$/iu;
     REFERENCE_ONLY_TURN_PATTERNS = [
       /^\s*(?:(?:yes|ok|okay)[,;:]?\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?resume(?:\s+please)?\s*[?.!]*$/i,
       /^\s*(yes|no|yeah|yep|nope|ok|okay|sure|right|sounds good|got it)\s*[?.!]*$/i,
@@ -9405,9 +9676,22 @@ function renderOwnerCorrections(quotes) {
 function sessionCorrectionsFit(quotes) {
   return quotes.length <= MAX_CORRECTION_SOURCES && renderOwnerCorrections(quotes).length <= OWNER_CORRECTIONS_MAX_CHARS;
 }
+function isDeferralClause(clause) {
+  const text2 = clause.trim();
+  if (!text2 || text2.length > 240 || /[\r\n\u2028\u2029"'`\x60<>:;?？]/.test(text2) || redactSecretShapes(text2).changed) {
+    return false;
+  }
+  const match = DEFERRAL_FOR_NOW.exec(text2) ?? DEFERRAL_CARE.exec(text2);
+  const target = match?.groups?.target?.trim();
+  return Boolean(target && !DEFERRAL_TARGET_DISALLOWED.test(target));
+}
 function isRestrictionBody(message) {
-  if (message.length > 240 || /[\r\n\u2028\u2029]/.test(message)) return false;
-  return message.split(/(?<=[.!]) +/).every((part) => RESTRICTION.test(part));
+  if (message.length > 240 || /[\r\n\u2028\u2029;]/.test(message)) return false;
+  if (RESTRICTION.test(message) || isDeferralClause(message)) return true;
+  if (message.split(/(?<=[.!]) +/).every((part) => RESTRICTION.test(part) || isDeferralClause(part))) {
+    return true;
+  }
+  return message.split(/(?<=[.!]) +|,\s+/).every((part) => RESTRICTION.test(part) || isDeferralClause(part));
 }
 function isWholeConstraint(message) {
   if (isRestrictionBody(message)) return true;
@@ -9416,7 +9700,21 @@ function isWholeConstraint(message) {
   return !!label && label[1].toLowerCase().startsWith("correction") && isRestrictionBody(message.slice(label[0].length)) && !redactSecretShapes(message).changed;
 }
 function isConstrainedReferenceTurn(message) {
-  const clauses = message.trim().split(/(?<=[.!?])\s+/);
+  const trimmed = message.trim();
+  if (!trimmed || /;/.test(trimmed)) return false;
+  const sentences = trimmed.split(/(?<=[.!?])\s+/);
+  const clauses = sentences.flatMap(
+    (sentence) => isWholeConstraint(sentence) || needsSessionRecall(sentence) ? [sentence] : sentence.split(/,\s+/)
+  );
+  if (clauses.length === 1 && !/[\r\n\u2028\u2029]/.test(trimmed)) {
+    for (const gap of trimmed.matchAll(/\s+/g)) {
+      const idx = gap.index ?? -1;
+      if (idx <= 0) continue;
+      const head = trimmed.slice(0, idx);
+      const tail = trimmed.slice(idx + gap[0].length);
+      if (isDeferralClause(head) && needsSessionRecall(tail)) return true;
+    }
+  }
   let constraint = false, reference = false;
   for (const clause of clauses) {
     if (isWholeConstraint(clause)) constraint = true;
@@ -9485,7 +9783,7 @@ function conversationEvidence(message) {
 function containsConversationEvidence(message) {
   return conversationEvidence(message).present;
 }
-var SourceHash, QuoteSource, Correction, PENDING_OWNER_TEXT_MAX, MAX_CORRECTION_SOURCES, SessionContextSchema, SESSION_CAPTURE_MESSAGE_MAX_CHARS, SESSION_CAPTURE_REQUEST_MAX_BYTES, SessionContextCaptureRequestSchema, SessionContextProposalSchema, OWNER_LABEL, WITHDRAW_CORRECTION, RESTRICTION, SPEAKER, PLAN, REPORTED, REFERENCE_TAG;
+var SourceHash, QuoteSource, Correction, PENDING_OWNER_TEXT_MAX, MAX_CORRECTION_SOURCES, SessionContextSchema, SESSION_CAPTURE_MESSAGE_MAX_CHARS, SESSION_CAPTURE_REQUEST_MAX_BYTES, SessionContextCaptureRequestSchema, SessionContextProposalSchema, OWNER_LABEL, WITHDRAW_CORRECTION, RESTRICTION, DEFERRAL_TARGET_DISALLOWED, DEFERRAL_FOR_NOW, DEFERRAL_CARE, SPEAKER, PLAN, REPORTED, REFERENCE_TAG;
 var init_session_context = __esm({
   "packages/shared/dist/session-context.js"() {
     "use strict";
@@ -9542,7 +9840,10 @@ var init_session_context = __esm({
     }).strict();
     OWNER_LABEL = /^(objective|new objective|correction(?: for [\p{L}\p{N}_.#-]{1,64})?): +/iu;
     WITHDRAW_CORRECTION = /^(?:withdraw|retract) (?:the )?correction:[ \t]*/i;
-    RESTRICTION = /^(?:no (?:deploy(?:s|ments?)?|builds?|edits?|(?:production )?writes?|changes?|releases?|merges?|push(?:es)?|deletions?|deletes?|commits?|sends?|emails?|tools?|estimates?|lookups?|searches|actions?|rounding|guesses|projections?|forecasts?|approximations?|tools(?:, edits,?)? (?:and|or) (?:edits|actions|lookups|searches))|(?:do not|don['’]t) (?:use tools|edit|estimate|search|look anything up)|(?:read|analysis|review)[ -]only)[!.]?$/i;
+    RESTRICTION = /^(?:no (?:deploy(?:s|ments?)?|builds?|edits?|(?:production )?writes?|changes?|releases?|merges?|push(?:es)?|deletions?|deletes?|commits?|sends?|emails?|tools?|estimates?|lookups?|searches|actions?|github actions|ci|rounding|guesses|projections?|forecasts?|approximations?|tools(?:, edits,?)? (?:and|or) (?:edits|actions|lookups|searches))|(?:do not|don['’]t|never) (?:use tools|edit|estimate|search|look anything up|(?:use|run|trigger|dispatch) (?:github actions|ci)|(?:ask for|request) (?:credentials?|passwords?|tokens?|secrets?))|manual (?:deploys?|deployments?|releases?) only|(?:just )?do (?:it|that|this|deploys?|deployments?|releases?) manually(?: for now)?|(?:read|analysis|review)[ -]only)[!.]?$/i;
+    DEFERRAL_TARGET_DISALLOWED = /\b(?:if|unless|except|until|when|while|because|instead|and|or|but|implement|build|fix|review|deploy|ship|merge|create|delete|write|edit|update|change|audit|migrate|refactor|cancel|stop)\b/i;
+    DEFERRAL_FOR_NOW = /^(?:(?:please|just)\s+)?(?:ignore|skip|defer|leave|drop|pause|forget)\s+(?<target>(?:it|that|this|them|those)|(?:the\s+)?[\p{L}\p{N}][\p{L}\p{N}._-]{0,31}(?:\s+[\p{L}\p{N}][\p{L}\p{N}._-]{0,31}){0,3})\s+for now[!.]?$/iu;
+    DEFERRAL_CARE = /^(?:(?:please|just)\s+)?(?:never\s?mind|(?:do not|don['’]?t)\s+worry about|(?:i\s+)?(?:do not|don['’]?t)\s+care about)\s+(?<target>(?:it|that|this|them|those)|(?:the\s+)?[\p{L}\p{N}][\p{L}\p{N}._-]{0,31}(?:\s+[\p{L}\p{N}][\p{L}\p{N}._-]{0,31}){0,3})(?:\s+for now)?[!.]?$/iu;
     SPEAKER = /^[*_]{0,2}(assistant|agent|claude|codex|chatgpt|system|developer|tool|user|human|owner|you)[*_]{0,2}\s*[:：]/i;
     PLAN = /\bI(?:['’]ll| will|(?:['’]m| am) (?:now )?(?:going to|moving|checking|reviewing|looking|implementing|updating|adding|running|testing|changing|fixing|switching|using|building|tracing))\b/i;
     REPORTED = /\b(?:assistant|agent|claude|codex|chatgpt|you)\s+(?:said|wrote|replied|responded|answered)\b/i;
@@ -9650,6 +9951,7 @@ var init_skill_frontmatter = __esm({
     "use strict";
     init_safe_frontmatter();
     init_schemas();
+    init_context_engine();
   }
 });
 
@@ -9989,10 +10291,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path26) {
-  if (!path26)
+function getElementAtPath(obj, path27) {
+  if (!path27)
     return obj;
-  return path26.reduce((acc, key) => acc?.[key], obj);
+  return path27.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -10241,11 +10543,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path26, issues) {
+function prefixIssues(path27, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path26);
+    iss.path.unshift(path27);
     return iss;
   });
 }
@@ -10434,7 +10736,7 @@ function treeifyError(error40, _mapper) {
     return issue2.message;
   };
   const result = { errors: [] };
-  const processError = (error41, path26 = []) => {
+  const processError = (error41, path27 = []) => {
     var _a, _b;
     for (const issue2 of error41.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
@@ -10444,7 +10746,7 @@ function treeifyError(error40, _mapper) {
       } else if (issue2.code === "invalid_element") {
         processError({ issues: issue2.issues }, issue2.path);
       } else {
-        const fullpath = [...path26, ...issue2.path];
+        const fullpath = [...path27, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -10474,9 +10776,9 @@ function treeifyError(error40, _mapper) {
   processError(error40);
   return result;
 }
-function toDotPath(path26) {
+function toDotPath(path27) {
   const segs = [];
-  for (const seg of path26) {
+  for (const seg of path27) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -24845,10 +25147,10 @@ function validateFlowDefinitionSemantics(flow) {
       ],
       ...stage.bypass_target === null ? [] : [{ target: stage.bypass_target, path: `stages.${stageIndex}.bypass_target` }]
     ];
-    targets.forEach(({ target, path: path26 }) => {
+    targets.forEach(({ target, path: path27 }) => {
       if (!isReservedTarget(target) && !stageById.has(target)) {
         issues.push({
-          path: path26,
+          path: path27,
           code: "missing_transition_target",
           message: `transition target ${JSON.stringify(target)} does not exist`
         });
@@ -24878,7 +25180,7 @@ function validateFlowDefinitionSemantics(flow) {
   const visiting = /* @__PURE__ */ new Set();
   const visited = /* @__PURE__ */ new Set();
   let hasReachableEnd = false;
-  const visit = (stageId, path26, pathBounds) => {
+  const visit = (stageId, path27, pathBounds) => {
     reachable.add(stageId);
     if (visited.has(stageId)) return;
     visiting.add(stageId);
@@ -24894,7 +25196,7 @@ function validateFlowDefinitionSemantics(flow) {
         ...stage.default_transition === null ? [] : [{ target: stage.default_transition, bounded: false }],
         ...stage.bypass_target === null ? [] : [{ target: stage.bypass_target, bounded: false }]
       ];
-      const currentPath = [...path26, stageId];
+      const currentPath = [...path27, stageId];
       for (const edge of edges) {
         const { target } = edge;
         if (target === "$end") {
@@ -24941,18 +25243,18 @@ function validateFlowDefinitionSemantics(flow) {
   }
   return issues;
 }
-function validateRelativePackPath(path26) {
-  if (path26.startsWith("/") || path26.startsWith("\\")) return "path must be relative";
-  if (/^[A-Za-z]:/.test(path26) || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(path26)) {
+function validateRelativePackPath(path27) {
+  if (path27.startsWith("/") || path27.startsWith("\\")) return "path must be relative";
+  if (/^[A-Za-z]:/.test(path27) || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(path27)) {
     return "drive-qualified paths and URI schemes are not allowed";
   }
-  if (/[\u0000-\u001f\u007f]/.test(path26)) return "control characters are not allowed";
-  if (/%(?:2e|2f|5c)/i.test(path26)) return "encoded path traversal is not allowed";
-  if (path26.includes("\\")) return "path must use forward slashes";
-  if (path26.split("/").some((segment) => segment === ".." || segment === ".")) {
+  if (/[\u0000-\u001f\u007f]/.test(path27)) return "control characters are not allowed";
+  if (/%(?:2e|2f|5c)/i.test(path27)) return "encoded path traversal is not allowed";
+  if (path27.includes("\\")) return "path must use forward slashes";
+  if (path27.split("/").some((segment) => segment === ".." || segment === ".")) {
     return "path traversal and dot segments are not allowed";
   }
-  if (path26.split("/").some((segment) => segment.length === 0)) {
+  if (path27.split("/").some((segment) => segment.length === 0)) {
     return "path cannot contain empty segments";
   }
   return null;
@@ -24999,22 +25301,22 @@ function validateFlowPackManifestSemantics(manifest) {
       issues
     );
     role.independence.compare_against_roles.forEach((comparedRole, comparedIndex) => {
-      const path26 = `model_roles.${roleIndex}.independence.compare_against_roles.${comparedIndex}`;
+      const path27 = `model_roles.${roleIndex}.independence.compare_against_roles.${comparedIndex}`;
       if (comparedRole === role.id) {
         issues.push({
-          path: path26,
+          path: path27,
           code: "self_referential_model_independence",
           message: "a model role cannot require independence from itself"
         });
       } else if (!modelRolesById.has(comparedRole)) {
         issues.push({
-          path: path26,
+          path: path27,
           code: "missing_independence_model_role",
           message: `independence policy references undeclared model role ${JSON.stringify(comparedRole)}`
         });
       } else if (modelRolesById.get(comparedRole)?.independence !== null) {
         issues.push({
-          path: path26,
+          path: path27,
           code: "independence_reference_not_author",
           message: `independence policy must compare against an author role; ${JSON.stringify(comparedRole)} declares its own independence policy`
         });
@@ -26060,8 +26362,8 @@ var init_screen_manifest = __esm({
     ScreenIdSchema = external_exports.string().regex(SCREEN_ID_PATTERN, "Use lower-case letters, digits, dots, dashes or underscores.");
     text = (max) => external_exports.string().trim().min(1).max(max);
     ScreenRepoPathSchema = external_exports.string().min(1).max(L.pathChars).refine(
-      (path26) => !path26.startsWith("/") && !path26.includes("\\") && !path26.split("/").some((part) => part === ".." || part === "") && // eslint-disable-next-line no-control-regex
-      !/[\u0000-\u001f\u007f]/.test(path26),
+      (path27) => !path27.startsWith("/") && !path27.includes("\\") && !path27.split("/").some((part) => part === ".." || part === "") && // eslint-disable-next-line no-control-regex
+      !/[\u0000-\u001f\u007f]/.test(path27),
       "Use a path inside the repository."
     );
     ScreenEvidenceSchema = external_exports.object({
@@ -26274,6 +26576,18 @@ var init_capture_candidates = __esm({
   }
 });
 
+// packages/shared/dist/recall-cues.js
+var COMMON;
+var init_recall_cues = __esm({
+  "packages/shared/dist/recall-cues.js"() {
+    "use strict";
+    init_redact();
+    COMMON = new Set(
+      "about also anything because been before being could does doing done dont even every from give going have help here into just know like look make many more most much need needs only other over please really same should show some something still sure take tell than thank that them then there these they thing think this those want well were what when where which will with work would your".split(" ")
+    );
+  }
+});
+
 // packages/shared/dist/index.js
 var init_dist = __esm({
   "packages/shared/dist/index.js"() {
@@ -26306,6 +26620,9 @@ var init_dist = __esm({
     init_recall_eligibility();
     init_research_sources();
     init_current_work();
+    init_work_binding();
+    init_computation_receipt();
+    init_dead_end();
     init_conversation_context();
     init_session_context();
     init_authority();
@@ -26393,6 +26710,7 @@ var init_dist = __esm({
     init_persona_evidence_files();
     init_project_screen_inventory();
     init_capture_candidates();
+    init_recall_cues();
   }
 });
 
@@ -27477,7 +27795,7 @@ async function doRefresh(stale, marginMs, options2) {
     throw new Error("access token expired and no refresh token saved \u2014 run `memlin login`");
   }
   try {
-    const fresh = await refreshAccessToken(refreshToken, options2);
+    const fresh2 = await refreshAccessToken(refreshToken, options2);
     return await withAuthFileLock(async () => {
       const beforeWrite = await readPersistedToken();
       if (!beforeWrite || beforeWrite.access_token !== refreshSource.access_token) {
@@ -27486,8 +27804,8 @@ async function doRefresh(stale, marginMs, options2) {
         }
         throw new Error("saved Memlin credentials changed while the token was refreshing");
       }
-      await writePersistedToken(fresh);
-      return fresh.access_token;
+      await writePersistedToken(fresh2);
+      return fresh2.access_token;
     });
   } catch (err) {
     const after = await readPersistedToken();
@@ -28121,7 +28439,7 @@ function agentDevice() {
 var cachedAgentVersion = null;
 function agentVersion() {
   if (cachedAgentVersion) return cachedAgentVersion;
-  cachedAgentVersion = "0.3.80";
+  cachedAgentVersion = "0.3.82";
   return cachedAgentVersion;
 }
 function agentCapabilities() {
@@ -29643,8 +29961,8 @@ var MemlinApiClient = class {
     if (opts.severity) qs.set("severity", opts.severity);
     if (opts.limit) qs.set("limit", String(opts.limit));
     const query = qs.toString();
-    const path26 = `/feeds/${encodeURIComponent(key)}${query ? `?${query}` : ""}`;
-    return this.request("GET", path26, void 0, {
+    const path27 = `/feeds/${encodeURIComponent(key)}${query ? `?${query}` : ""}`;
+    return this.request("GET", path27, void 0, {
       accountId: opts.accountId,
       maxRetries: opts.maxRetries,
       requestTimeoutMs: opts.requestTimeoutMs
@@ -30582,7 +30900,7 @@ function materializeMutation(mutation, cwd) {
   }
   const relPath = repoPath.replaceAll(path19.sep, "/");
   let proposedContent = mutation.kind === "whole_file" ? mutation.content === void 0 ? null : mutation.content : baseContent;
-  let fresh = true;
+  let fresh2 = true;
   let staleReason = null;
   const ranges = [...mutation.hintedRanges ?? []];
   if (mutation.kind === "whole_file" || mutation.kind === "notebook") {
@@ -30593,13 +30911,13 @@ function materializeMutation(mutation, cwd) {
     for (const replacement of mutation.replacements) {
       const hits = occurrences(working, replacement.oldText);
       if (hits.length === 0) {
-        fresh = false;
+        fresh2 = false;
         staleReason = "the edit context is no longer present in the current file";
         proposedContent = null;
         break;
       }
       if (!replacement.replaceAll && hits.length !== 1) {
-        fresh = false;
+        fresh2 = false;
         staleReason = `the edit context matches ${hits.length} locations`;
         proposedContent = null;
         break;
@@ -30614,7 +30932,7 @@ function materializeMutation(mutation, cwd) {
       }
       working = replacement.replaceAll ? working.split(replacement.oldText).join(replacement.newText) : working.slice(0, hits[0]) + replacement.newText + working.slice(hits[0] + replacement.oldText.length);
     }
-    if (fresh) proposedContent = working;
+    if (fresh2) proposedContent = working;
   } else {
     proposedContent = null;
   }
@@ -30645,7 +30963,7 @@ function materializeMutation(mutation, cwd) {
     baseHash,
     proposedHash,
     intentHash,
-    fresh,
+    fresh: fresh2,
     staleReason,
     baseContent,
     proposedContent
@@ -32380,6 +32698,115 @@ async function flushCursorActivity(input) {
   });
 }
 
+// packages/plugin-core/dist/cursor-mcp-session.js
+import { createHash as createHash6 } from "node:crypto";
+import { promises as fs14 } from "node:fs";
+import os19 from "node:os";
+import path26 from "node:path";
+import { DatabaseSync } from "node:sqlite";
+var TTL_MS = 3e4;
+var LOCK_STALE_MS3 = 5e3;
+var SESSION_RE = /^[A-Za-z0-9._:-]{1,256}$/;
+var LIVE_CALL_FRESH_MS = 5 * 6e4;
+function queuePath() {
+  return process.env.MEMLIN_CURSOR_MCP_SESSION_FILE ?? path26.join(os19.homedir(), ".config", "memlin", "cursor-mcp-sessions.json");
+}
+function stableStringify(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item) => stableStringify(item)).join(",")}]`;
+  const entries = Object.entries(value).sort(
+    ([left], [right]) => left.localeCompare(right)
+  );
+  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(",")}}`;
+}
+function argsHash(value) {
+  let parsed = value ?? {};
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      parsed = { raw: parsed };
+    }
+  }
+  return createHash6("sha256").update(stableStringify(parsed)).digest("hex");
+}
+function cursorMcpToolName(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const match = /(?:mcp__(?:plugin-memlin-memlin|memlin)__|MCP:)?(memlin_[A-Za-z0-9_]+)$/.exec(trimmed);
+  return match?.[1] ?? null;
+}
+function normalizeCwd(cwd) {
+  if (typeof cwd !== "string" || !cwd.trim()) return null;
+  return path26.resolve(cwd.trim());
+}
+async function readQueue(file2) {
+  try {
+    const parsed = JSON.parse(await fs14.readFile(file2, "utf8"));
+    return Array.isArray(parsed.calls) ? parsed.calls : [];
+  } catch {
+    return [];
+  }
+}
+async function writeQueue(file2, calls) {
+  await fs14.mkdir(path26.dirname(file2), { recursive: true, mode: 448 });
+  const temp = `${file2}.${process.pid}.${Date.now()}.tmp`;
+  await fs14.writeFile(temp, JSON.stringify({ calls }), { mode: 384 });
+  await fs14.rename(temp, file2);
+}
+async function withQueueLock(file2, fn) {
+  const lock = `${file2}.lock`;
+  await fs14.mkdir(path26.dirname(file2), { recursive: true, mode: 448 });
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      const handle = await fs14.open(lock, "wx", 384);
+      await handle.writeFile(JSON.stringify({ pid: process.pid, at: Date.now() }));
+      await handle.close();
+      try {
+        return await fn();
+      } finally {
+        await fs14.unlink(lock).catch(() => {
+        });
+      }
+    } catch (error40) {
+      const code = error40.code;
+      if (code !== "EEXIST") throw error40;
+      try {
+        const stat = await fs14.stat(lock);
+        if (Date.now() - stat.mtimeMs > LOCK_STALE_MS3) await fs14.unlink(lock).catch(() => {
+        });
+      } catch {
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  throw new Error("cursor MCP session lock timed out");
+}
+function fresh(calls, now) {
+  return calls.filter((call) => now - call.at <= TTL_MS && SESSION_RE.test(call.session_id));
+}
+async function recordCursorMcpSession(input) {
+  const sessionId2 = input.sessionId?.trim() ?? "";
+  const tool = cursorMcpToolName(input.toolName);
+  if (!SESSION_RE.test(sessionId2) || !tool) return;
+  const file2 = queuePath();
+  const now = Date.now();
+  const next = {
+    session_id: sessionId2,
+    tool,
+    args_hash: argsHash(input.toolInput),
+    cwd: normalizeCwd(input.cwd),
+    at: now
+  };
+  await withQueueLock(file2, async () => {
+    const calls = fresh(await readQueue(file2), now).filter(
+      (call) => !(call.session_id === next.session_id && call.tool === next.tool && call.args_hash === next.args_hash)
+    );
+    calls.push(next);
+    await writeQueue(file2, calls.slice(-100));
+  });
+}
+
 // apps/cursor-plugin/src/hooks/pre-tool-use.ts
 async function readStdin() {
   let data = "";
@@ -32415,6 +32842,13 @@ async function main() {
   void flushCursorActivity(payload);
   const toolName = payload.tool_name ?? payload.tool;
   if (!toolName) return emitAllow();
+  await recordCursorMcpSession({
+    sessionId: payload.session_id ?? payload.conversation_id,
+    toolName,
+    toolInput: payload.tool_input,
+    cwd: payload.cwd ?? process.cwd()
+  }).catch(() => {
+  });
   let verdict;
   try {
     verdict = await runPreToolUseHandler({
